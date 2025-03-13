@@ -1,4 +1,4 @@
-# Chat Assistant API Project (GTA)
+# GPT Assistant (GTA)
 This project provides a Python-based client for interacting with OpenAI's Chat API. It includes two main scripts for sending messages to a conversational AI and managing the conversation history.
 
 ## Features
