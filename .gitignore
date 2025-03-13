@@ -1,0 +1,14 @@
+### Ensure you don't push your .env file to your repository
+.env
+
+.idea/
+poetry.lock
+__pycache__
+.vscode/
+venv/
+temp/
+*.log
+conversations/
+logs/
+
+

@@ -1,0 +1,19 @@
+[tool.poetry]
+package-mode = true
+name = "gta"
+version = "0.1.0"
+description = "gpt api client"
+authors = ["rebecca <rebecca.fendt@campus.lmu.de>"]
+readme = "README.md"
+repository = "https://gitlab.com/mephisto-jena/gta.git"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+openai = "^1.57.0"
+backoff = "^2.2.1"
+python-dotenv = "^1.0.1"
+
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
