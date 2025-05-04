@@ -218,6 +218,7 @@ class AssistantAPIClient:
                 thread_id=thread.id,
                 run_id=run.id,
             )
+            self.run = run 
             await asyncio.sleep(0.5)
         return run
 
