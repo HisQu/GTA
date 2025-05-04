@@ -52,8 +52,12 @@ class AssistantAPIClient:
 
     async def create_assistant(self, name, instructions, model):
         """
-        Creates a new assistant with the given specifications and saves its ID to the .env file.
-        After creating the assistant, explicitly create a thread and store its ID.
+        Create an assistant and its first thread.
+
+        Returns
+        -------
+        (assistant_obj, thread_obj)
+            so callers that need the thread can keep using it.
         """
         try:
             assistant = await self.client.beta.assistants.create(
@@ -64,15 +68,25 @@ class AssistantAPIClient:
             show_json(assistant)
             self.assistant_id = assistant.id
             self.save_assistant_id_to_env(self.assistant_id)
-            logger.info(f"Assistant created and ID saved to .env: {self.assistant_id}")
+            logger.info(
+                "Assistant created and ID saved to .env: %s", self.assistant_id
+            )
 
-            # create a thread explicitly:
+            # create a dedicated thread right away
             thread = await self.create_thread()
             self.thread_id = thread.id
 
-        except Exception as e:
-            logger.error(f"Error creating assistant: {e}")
-            raise e
+            return assistant, thread  
+        except Exception as e: 
+            logger.error("Error creating assistant: %s", e)
+            raise
+
+    def get_thread_id(self):
+        """
+        Convenience accessor so external code can fetch the current
+        thread ID without touching internals.
+        """
+        return self.thread_id
         
     def save_assistant_id_to_env(self, assistant_id):
         """
@@ -270,24 +284,11 @@ class AssistantAPIClient:
                 :param updated_system_message:
             """
         try:
-            # Fetch the current assistant configuration
-            assistant = await self.client.beta.assistants.retrieve(assistant_id)
-
-            if not isinstance(assistant, dict):
-                raise TypeError(f"Expected a dictionary-like object, but got {type(assistant)}.")
-
-            # Update the system message in the configuration
-            updated_configuration = dict(assistant) # Make a copy to avoid accidental overwrites
-            updated_configuration["messages"]["system"] = updated_system_message
-
-            # Push the updated configuration back
-            self.assistant = self.client.beta.assistants.update(
+            self.assistant = await self.client.beta.assistants.update(
                 assistant_id=assistant_id,
-                **updated_configuration
+                instructions=updated_system_message,
             )
-
-            print(f"Assistant {assistant_id} successfully updated with the extended system message.")
-
+            print(f"Assistant {assistant_id} system prompt updated.")
         except Exception as e:
             print(f"Error while updating assistant {assistant_id}: {e}")
 
