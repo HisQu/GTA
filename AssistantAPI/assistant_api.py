@@ -293,7 +293,6 @@ class AssistantAPIClient:
         except Exception as e:
             print(f"Error while updating assistant {assistant_id}: {e}")
 
-
     def get_messages(self, messages):
         """
         Extracts text content and annotations from a list of messages.
@@ -374,6 +373,30 @@ class AssistantAPIClient:
                               for key, value in self.texts.items()}
         with open(datetime.now().strftime("conversations/assistant/conversation_%H_%M_%S_%d_%m_%Y.json"), "w") as f:
             json.dump(serializable_texts, f)
+            
+    async def delete_assistant(self):
+        """
+        Delete the assistant referenced by self.assistant_id.
+
+        Returns:
+            bool: True if the deletion request succeeded, False if
+            no assistant ID was set.
+
+        Raises:
+            Exception: Any error returned by the OpenAI API.
+        """
+        if not self.assistant_id:
+            logger.warning("delete_assistant called but assistant_id is None")
+            return False
+
+        try:
+            await self.client.beta.assistants.delete(assistant_id=self.assistant_id)
+            logger.info("Assistant %s deleted", self.assistant_id)
+            self.assistant_id = None
+            return True
+        except Exception as e:  # noqa: BLE001  (keep broad to mirror other methods)
+            logger.error("Error deleting assistant: %s", e)
+            raise
 
 ########################################################################################################################
 
