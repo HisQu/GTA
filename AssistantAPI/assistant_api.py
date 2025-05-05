@@ -214,7 +214,7 @@ class AssistantAPIClient:
             The completed run object.
         """
         logger.debug("Initial run object: %s", run)
-        while self.get_run_status() in ["queued", "in_progress"]:
+        while run.status in ["queued", "in_progress"]:
             run = await self.client.beta.threads.runs.retrieve(
                 thread_id=thread.id,
                 run_id=run.id,
