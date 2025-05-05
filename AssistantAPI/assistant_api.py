@@ -52,8 +52,12 @@ class AssistantAPIClient:
 
     async def create_assistant(self, name, instructions, model):
         """
-        Creates a new assistant with the given specifications and saves its ID to the .env file.
-        After creating the assistant, explicitly create a thread and store its ID.
+        Create an assistant and its first thread.
+
+        Returns
+        -------
+        (assistant_obj, thread_obj)
+            so callers that need the thread can keep using it.
         """
         try:
             assistant = await self.client.beta.assistants.create(
@@ -64,15 +68,25 @@ class AssistantAPIClient:
             show_json(assistant)
             self.assistant_id = assistant.id
             self.save_assistant_id_to_env(self.assistant_id)
-            logger.info(f"Assistant created and ID saved to .env: {self.assistant_id}")
+            logger.info(
+                "Assistant created and ID saved to .env: %s", self.assistant_id
+            )
 
-            # create a thread explicitly:
+            # create a dedicated thread right away
             thread = await self.create_thread()
             self.thread_id = thread.id
 
-        except Exception as e:
-            logger.error(f"Error creating assistant: {e}")
-            raise e
+            return assistant, thread  
+        except Exception as e: 
+            logger.error("Error creating assistant: %s", e)
+            raise
+
+    def get_thread_id(self):
+        """
+        Convenience accessor so external code can fetch the current
+        thread ID without touching internals.
+        """
+        return self.thread_id
         
     def save_assistant_id_to_env(self, assistant_id):
         """
@@ -204,6 +218,7 @@ class AssistantAPIClient:
                 thread_id=thread.id,
                 run_id=run.id,
             )
+            self.run = run 
             await asyncio.sleep(0.5)
         return run
 
@@ -270,27 +285,13 @@ class AssistantAPIClient:
                 :param updated_system_message:
             """
         try:
-            # Fetch the current assistant configuration
-            assistant = await self.client.beta.assistants.retrieve(assistant_id)
-
-            if not isinstance(assistant, dict):
-                raise TypeError(f"Expected a dictionary-like object, but got {type(assistant)}.")
-
-            # Update the system message in the configuration
-            updated_configuration = dict(assistant) # Make a copy to avoid accidental overwrites
-            updated_configuration["messages"]["system"] = updated_system_message
-
-            # Push the updated configuration back
-            self.assistant = self.client.beta.assistants.update(
+            self.assistant = await self.client.beta.assistants.update(
                 assistant_id=assistant_id,
-                **updated_configuration
+                instructions=updated_system_message,
             )
-
-            print(f"Assistant {assistant_id} successfully updated with the extended system message.")
-
+            print(f"Assistant {assistant_id} system prompt updated.")
         except Exception as e:
             print(f"Error while updating assistant {assistant_id}: {e}")
-
 
     def get_messages(self, messages):
         """
@@ -372,6 +373,30 @@ class AssistantAPIClient:
                               for key, value in self.texts.items()}
         with open(datetime.now().strftime("conversations/assistant/conversation_%H_%M_%S_%d_%m_%Y.json"), "w") as f:
             json.dump(serializable_texts, f)
+            
+    async def delete_assistant(self):
+        """
+        Delete the assistant referenced by self.assistant_id.
+
+        Returns:
+            bool: True if the deletion request succeeded, False if
+            no assistant ID was set.
+
+        Raises:
+            Exception: Any error returned by the OpenAI API.
+        """
+        if not self.assistant_id:
+            logger.warning("delete_assistant called but assistant_id is None")
+            return False
+
+        try:
+            await self.client.beta.assistants.delete(assistant_id=self.assistant_id)
+            logger.info("Assistant %s deleted", self.assistant_id)
+            self.assistant_id = None
+            return True
+        except Exception as e:  # noqa: BLE001  (keep broad to mirror other methods)
+            logger.error("Error deleting assistant: %s", e)
+            raise
 
 ########################################################################################################################
 
