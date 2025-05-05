@@ -35,7 +35,7 @@ class AssistantAPIClient:
         self.thread_id = None
         self.run = None
         self.assistant_id = assistant_id
-        print(self.assistant_id)
+        logger.debug("Assistant ID (from env or None): %s", self.assistant_id)
         self.texts = {}
         self.assistant = None
 
@@ -65,7 +65,8 @@ class AssistantAPIClient:
                 instructions=instructions,
                 model=model,
             )
-            show_json(assistant)
+            logger.debug("Assistant object: %s",
+                json.dumps(assistant.model_dump(), ensure_ascii=False, indent=2))
             self.assistant_id = assistant.id
             self.save_assistant_id_to_env(self.assistant_id)
             logger.info(
@@ -212,7 +213,7 @@ class AssistantAPIClient:
         Returns:
             The completed run object.
         """
-        print(run)
+        logger.debug("Initial run object: %s", run)
         while self.get_run_status() in ["queued", "in_progress"]:
             run = await self.client.beta.threads.runs.retrieve(
                 thread_id=thread.id,
@@ -289,7 +290,7 @@ class AssistantAPIClient:
                 assistant_id=assistant_id,
                 instructions=updated_system_message,
             )
-            print(f"Assistant {assistant_id} system prompt updated.")
+            logger.info("Assistant %s system prompt updated.", assistant_id)
         except Exception as e:
             print(f"Error while updating assistant {assistant_id}: {e}")
 
