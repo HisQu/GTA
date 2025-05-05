@@ -368,12 +368,24 @@ class AssistantAPIClient:
 
     def save_conversation_to_file(self):
         """
-        Saves the conversation history to a JSON file.
+        Dumps the in-memory conversation history to a JSON file
+        in  conversations/assistant/  (folder tree auto-created).
         """
-        serializable_texts = {key: (value.to_dict() if isinstance(value, FileCitationAnnotation) else value)
-                              for key, value in self.texts.items()}
-        with open(datetime.now().strftime("conversations/assistant/conversation_%H_%M_%S_%d_%m_%Y.json"), "w") as f:
-            json.dump(serializable_texts, f)
+        out_dir = os.path.join("conversations", "assistant")
+        os.makedirs(out_dir, exist_ok=True)
+        filename = datetime.now().strftime(
+            os.path.join(out_dir, "conversation_%H_%M_%S_%d_%m_%Y.json")
+        )
+        
+        serialisable_texts = {
+            key: (value.to_dict() if isinstance(value, FileCitationAnnotation) else value)
+            for key, value in self.texts.items()
+        }
+        with open(filename, "w", encoding="utf-8") as f:
+            json.dump(serialisable_texts, f, ensure_ascii=False, indent=2)
+
+        logger.info("Conversation saved to %s", filename)
+
             
     async def delete_assistant(self):
         """
