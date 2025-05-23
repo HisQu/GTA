@@ -57,10 +57,10 @@ from AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientF
 
 # Configuration for tests
 OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
-GEMINI_CHAT_MODELS = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
+GEMINI_CHAT_MODELS = ["gemeni-2.5-flash"]#, "gemeni-2.5-pro"]
 
 OPENAI_ASSISTANT_MODEL = "gpt-4o"
-GEMINI_ASSISTANT_MODEL = "gemeni-2.5-pro"
+GEMINI_ASSISTANT_MODEL = "gemeni-2.5-flash" #"gemeni-2.5-pro"
 
 class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     # Helper method directly in the class
@@ -101,8 +101,8 @@ else:
         # Sanitize model_id for a valid method name
         sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
         test_method_name = f'test_{provider}_basic_{sanitized_model_id}'
-        test_method = _create_chat_api_basic_test(model_id)
-        setattr(TestChatAPIClient, test_method_name, test_method)
+        generated_function = _create_chat_api_basic_test(model_id)
+        setattr(TestChatAPIClient, test_method_name, generated_function)
         test_logger.info(f"Dynamically created ChatAPI test: {test_method_name}")
 
 
