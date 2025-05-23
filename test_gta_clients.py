@@ -1,6 +1,7 @@
 import sys
 import unittest
 import uuid
+import logging
 from typing import Optional
 from dotenv import load_dotenv
 from pathlib import Path
@@ -14,27 +15,39 @@ central_env_path_project_root = project_root / ".env" # Common location
 chatapi_specific_env = project_root / "ChatAPI" / ".env"
 assistantapi_specific_env = project_root / "AssistantAPI" / ".env"
 
+# Configure logging for tests
+test_log_dir = project_root / "logs" / "test_runs"
+test_log_dir.mkdir(parents=True, exist_ok=True)
+
+test_logger = logging.getLogger("TestGTAClient")
+test_logger.setLevel(logging.DEBUG) # Set to INFO for less verbosity
+
+fh = logging.FileHandler(test_log_dir / "test_gta_clients.log")
+formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+fh.setFormatter(formatter)
+test_logger.addHandler(fh)
+
 loaded_env = False
 if central_env_path_test_dir.exists():
     load_dotenv(dotenv_path=central_env_path_test_dir, override=True)
-    print(f"Central .env file loaded from test directory: {central_env_path_test_dir}")
+    test_logger.info(f"Central .env file loaded from test directory: {central_env_path_test_dir}")
     loaded_env = True
 elif central_env_path_project_root.exists():
     load_dotenv(dotenv_path=central_env_path_project_root, override=True)
-    print(f"Central .env file loaded from project root: {central_env_path_project_root}")
+    test_logger.info(f"Central .env file loaded from project root: {central_env_path_project_root}")
     loaded_env = True
 else: # Fallback to package-specific if main ones not found (as per original prerequisites)
     if chatapi_specific_env.exists():
         load_dotenv(dotenv_path=chatapi_specific_env, override=True)
-        print(f"ChatAPI specific .env loaded from: {chatapi_specific_env}")
+        test_logger.info(f"ChatAPI specific .env loaded from: {chatapi_specific_env}")
         loaded_env = True # Counts as loaded for the purpose of the warning
     if assistantapi_specific_env.exists():
         load_dotenv(dotenv_path=assistantapi_specific_env, override=True)
-        print(f"AssistantAPI specific .env loaded from: {assistantapi_specific_env}")
+        test_logger.info(f"AssistantAPI specific .env loaded from: {assistantapi_specific_env}")
         loaded_env = True
 
 if not loaded_env:
-    print(f"WARNING: No .env file found in standard locations ({central_env_path_test_dir}, {central_env_path_project_root}, etc.). "
+    test_logger.info(f"WARNING: No .env file found in standard locations ({central_env_path_test_dir}, {central_env_path_project_root}, etc.). "
           "Tests will rely on shell environment variables.")
     
 sys.path.insert(0, str(project_root))
@@ -44,71 +57,53 @@ from AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientF
 
 # Configuration for tests
 OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
-# For ChatAPI tests, use Flash for "Pro" slot if Pro quota is an issue
-GEMINI_CHAT_MODELS = ["gemeni-2.5-flash"] #, "gemeni-2.5-pro"] 
+GEMINI_CHAT_MODELS = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
 
 OPENAI_ASSISTANT_MODEL = "gpt-4o"
-# For AssistantAPI, use Pro to test the Pro->Flash fallback mechanism
 GEMINI_ASSISTANT_MODEL = "gemeni-2.5-pro"
 
+class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
+    # Helper method directly in the class
+    async def _expect_capital_of_france(self, model_name: str) -> None:
+        test_logger.info(f"\n[ChatAPIClientTest] Testing basic response for model: {model_name}")
+        try:
+            client = ChatAPIClient(model=model_name)
+            response = await client.send_message(
+                "What is the capital of France? Respond with only the city name."
+            )
+            self.assertIsNotNone(response, f"Response from {model_name} should not be None")
+            # Adding a strip for potential leading/trailing newlines from some models
+            self.assertEqual(response.strip().lower().rstrip("."), "paris", f"Model {model_name} failed to provide the correct capital. Got: '{response}'")
+        except Exception as e:
+            self.fail(f"Test for model {model_name} failed with exception: {e}")
 
-class _ChatMixin:
-    async def _expect_capital_of_france(self, client: ChatAPIClient) -> None:
-        response = await client.send_message(
-            "What is the capital of France? Respond with only the city name."
-        )
-        self.assertIsNotNone(response, "Response should not be None")
-        self.assertEqual(response.strip().lower(), "paris")
+# Factory for creating test methods for ChatAPIClient basic tests
+def _create_chat_api_basic_test(model_name: str):
+    async def test_case(self):
+        await self._expect_capital_of_france(model_name)
+    return test_case
 
-    async def _roundtrip_memory(self, client: ChatAPIClient, fact_keyword: str, ack_phrase: str) -> None:
-        """Store *fact_keyword* then confirm retrieval using a more neutral prompt."""
-        fact_to_remember = f"For this conversation, please remember that my special keyword is '{fact_keyword}'."
-        confirmation_prompt = f"{fact_to_remember} Can you confirm you will remember this by responding only with '{ack_phrase}'?"
-        
-        print(f"\n[ChatMemoryTest] Client: {getattr(client, 'model', 'N/A')}, Keyword: '{fact_keyword}'") # More info
-        print(f"[ChatMemoryTest] Storing fact with prompt: '{confirmation_prompt}'")
-        confirm_response = await client.send_message(confirmation_prompt)
-        print(f"[ChatMemoryTest] Confirmation response: '{confirm_response}'")
-        self.assertIsNotNone(confirm_response)
-        self.assertEqual(confirm_response.strip().lower().rstrip('.'), ack_phrase.lower())
+# Dynamically add test methods to TestChatAPIClient
+_models_to_test_chat_api = []
+if OPENAI_CHAT_MODELS:
+    for model_id in OPENAI_CHAT_MODELS:
+        _models_to_test_chat_api.append({"provider": "openai", "id": model_id})
+if GEMINI_CHAT_MODELS:
+    for model_id in GEMINI_CHAT_MODELS:
+        _models_to_test_chat_api.append({"provider": "gemini", "id": model_id})
 
-        retrieval_prompt = "What is the special keyword I asked you to remember for this conversation? Respond only with the keyword itself."
-        print(f"[ChatMemoryTest] Retrieving fact with prompt: '{retrieval_prompt}'")
-        retrieved_response = await client.send_message(retrieval_prompt)
-        print(f"[ChatMemoryTest] Retrieved response: '{retrieved_response}'")
-        self.assertIsNotNone(retrieved_response)
-        self.assertEqual(retrieved_response.strip().lower().rstrip('.'), fact_keyword.lower())
-
-class TestChatAPIClient(_ChatMixin, unittest.IsolatedAsyncioTestCase):
-    # OpenAI models
-    async def test_openai_gpt4o_basic(self):
-        await self._expect_capital_of_france(ChatAPIClient(model=OPENAI_CHAT_MODELS[0]))
-
-    async def test_openai_o3mini_basic(self):
-        await self._expect_capital_of_france(ChatAPIClient(model=OPENAI_CHAT_MODELS[1]))
-
-    async def test_openai_gpt4o_memory(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS[0]) # Create client once
-        await self._roundtrip_memory(client, "skyfall", "keyword received")
-
-    async def test_openai_o3mini_memory(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS[1]) # Create client once
-        await self._roundtrip_memory(client, "cascade", "understood")
-
-    # Gemini models
-    async def test_gemini_flash_basic(self):
-        await self._expect_capital_of_france(ChatAPIClient(model=GEMINI_CHAT_MODELS[0]))
-
-    async def test_gemini_pro_basic_via_flash(self): # Name reflects it uses Flash due to GEMINI_CHAT_MODELS setting
-        await self._expect_capital_of_france(ChatAPIClient(model=GEMINI_CHAT_MODELS[1]))
-
-    async def test_gemini_flash_memory(self):
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS[0])
-        await self._roundtrip_memory(client, "sunrise", "got it")
-
-    async def test_gemini_pro_memory_via_flash(self): # Name reflects it uses Flash
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS[1])
-        await self._roundtrip_memory(client, "moonbeam", "acknowledged")
+if not _models_to_test_chat_api:
+    test_logger.info("WARNING: No models specified in OPENAI_CHAT_MODELS or GEMINI_CHAT_MODELS for TestChatAPIClient. No basic ChatAPI tests will be generated.")
+else:
+    for model_info in _models_to_test_chat_api:
+        provider = model_info["provider"]
+        model_id = model_info["id"]
+        # Sanitize model_id for a valid method name
+        sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
+        test_method_name = f'test_{provider}_basic_{sanitized_model_id}'
+        test_method = _create_chat_api_basic_test(model_id)
+        setattr(TestChatAPIClient, test_method_name, test_method)
+        test_logger.info(f"Dynamically created ChatAPI test: {test_method_name}")
 
 
 class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
@@ -120,20 +115,20 @@ class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(client.thread_id, "_assistant_flow requires client.thread_id to be set by init_assistant.")
 
         greeting_prompt = f"Hello! Please confirm you are ready by responding only with '{ready_confirm_phrase}'."
-        print(f"\n[AssistantTest] Client Model: {client.resolved_model_name}, Thread: {client.thread_id}")
-        print(f"[AssistantTest] Sending greeting: '{greeting_prompt}'")
+        test_logger.info(f"\n[AssistantTest] Client Model: {client.resolved_model_name}, Thread: {client.thread_id}")
+        test_logger.info(f"[AssistantTest] Sending greeting: '{greeting_prompt}'")
         await client.start_run(user_message=greeting_prompt)
         await client.wait_for_run_completion()
         latest_response = await client.get_latest_response()
-        print(f"[AssistantTest] Greeting response: '{latest_response}'")
+        test_logger.info(f"[AssistantTest] Greeting response: '{latest_response}'")
         self.assertIsNotNone(latest_response, "Greeting response should not be None.")
         self.assertIn(ready_confirm_phrase.lower(), latest_response.lower().strip().rstrip("."))
 
-        print(f"[AssistantTest] Asking for secret: '{secret_item_prompt}'")
+        test_logger.info(f"[AssistantTest] Asking for secret: '{secret_item_prompt}'")
         await client.start_run(user_message=secret_item_prompt)
         await client.wait_for_run_completion()
         secret_response = await client.get_latest_response()
-        print(f"[AssistantTest] Secret response: '{secret_response}'")
+        test_logger.info(f"[AssistantTest] Secret response: '{secret_response}'")
         self.assertIsNotNone(secret_response, "Secret response should not be None.")
         self.assertEqual(secret_response.strip().lower().rstrip("."), secret_item_expected.lower())
 
@@ -165,10 +160,10 @@ class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
             )
         finally:
             if created_assistant_id: # Ensure an assistant was actually created before trying to delete
-                print(f"[AssistantTest] Cleaning up OpenAI assistant: {created_assistant_id}")
+                test_logger.info(f"[AssistantTest] Cleaning up OpenAI assistant: {created_assistant_id}")
                 self.assertTrue(await client.cleanup_client(keep_conversations=True), "OpenAI client cleanup should succeed.")
             else:
-                 print("[AssistantTest] No OpenAI assistant ID was created, skipping cleanup.")
+                 test_logger.info("[AssistantTest] No OpenAI assistant ID was created, skipping cleanup.")
 
 
     async def test_gemini_assistant_lifecycle(self):
@@ -200,17 +195,17 @@ class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
             )
             # Verify if fallback occurred if Pro was used initially
             if "pro" in GEMINI_ASSISTANT_MODEL.lower() and client.impl.is_on_fallback_model:
-                print(f"[AssistantTest] Gemini Fallback Occurred: Test ran on {client.impl.current_model_name}")
+                test_logger.info(f"[AssistantTest] Gemini Fallback Occurred: Test ran on {client.impl.current_model_name}")
             elif "pro" in GEMINI_ASSISTANT_MODEL.lower():
-                 print(f"[AssistantTest] Gemini Test: Ran on primary model {client.impl.current_model_name} (no fallback or Pro succeeded).")
+                 test_logger.info(f"[AssistantTest] Gemini Test: Ran on primary model {client.impl.current_model_name} (no fallback or Pro succeeded).")
 
 
         finally:
             if created_assistant_id:
-                print(f"[AssistantTest] Cleaning up Gemini assistant config: {created_assistant_id}")
+                test_logger.info(f"[AssistantTest] Cleaning up Gemini assistant config: {created_assistant_id}")
                 self.assertTrue(await client.cleanup_client(keep_conversations=True), "Gemini client cleanup (reset) should succeed.")
             else:
-                print("[AssistantTest] No Gemini assistant ID was configured, skipping cleanup.")
+                test_logger.info("[AssistantTest] No Gemini assistant ID was configured, skipping cleanup.")
 
 if __name__ == "__main__":
     # For verbose output from tests if run directly

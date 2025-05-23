@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 import backoff
 import google.generativeai as genai
+from google.generativeai.types import GenerateContentResponse
 from google.api_core import exceptions as google_exceptions
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class GeminiAssistantImplementation:
         self.is_on_fallback_model = (self.current_model_name == self.flash_model_name and self.pro_model_name is not None)
         
         self.system_instruction: Optional[str] = None
+        self._last_set_system_instruction: Optional[str] = None
         self.generative_model: Optional[genai.GenerativeModel] = None
 
         self.threads: dict[str, genai.ChatSession] = {}
@@ -47,17 +49,23 @@ class GeminiAssistantImplementation:
     # Internal helpers
     # ---------------------------------------------------------------------
     def _get_model(self, force_refresh: bool = False) -> genai.GenerativeModel:
-        if self.generative_model and \
-           self.generative_model.model_name == self.current_model_name and \
-           self.generative_model.system_instruction == self.system_instruction and \
-           not force_refresh:
-            return self.generative_model
+        # Check if the existing model instance is valid based on current settings
+        model_needs_refresh = True
+        if self.generative_model:
+            if self.generative_model.model_name == self.current_model_name and \
+                self._last_set_system_instruction == self.system_instruction and \
+                not force_refresh:
+                    model_needs_refresh = False
         
-        logger.info(f"Initializing Gemini Model: {self.current_model_name} with system instruction: '{self.system_instruction}'")
-        self.generative_model = genai.GenerativeModel(
-            model_name=self.current_model_name,
-            system_instruction=self.system_instruction
-        )
+        if model_needs_refresh:
+            logger.info(f"Initializing/Refreshing Gemini Model. Name: {self.current_model_name}. System Instruction: '{self.system_instruction}'")
+            self.generative_model = genai.GenerativeModel(
+                model_name=self.current_model_name,
+                system_instruction=self.system_instruction
+            )
+            self._last_set_system_instruction = self.system_instruction
+            logger.debug(f"Gemini Model object re-created. Model name: {self.generative_model.model_name}")
+        
         return self.generative_model
 
     # ---------------------------------------------------------------------
@@ -111,7 +119,7 @@ class GeminiAssistantImplementation:
         })
 
     @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=3)
-    async def _send_message_with_fallback_handling(self, chat_session: genai.ChatSession, message_content: str, current_thread_id: str) -> genai.generation.GenerateContentResponse:
+    async def _send_message_with_fallback_handling(self, chat_session: genai.ChatSession, message_content: str, current_thread_id: str) -> GenerateContentResponse:
         try:
             return await chat_session.send_message_async(message_content)
         except google_exceptions.ResourceExhausted as e:
@@ -166,7 +174,7 @@ class GeminiAssistantImplementation:
             "id": run_id, "thread_id": active_thread_id,
             "assistant_id": self.local_assistant_id, "status": "completed",
             "model": self.current_model_name, # Reflect model used, potentially fallback
-            "created_at": int(datetime.utcnow().timestamp()),
+            "created_at": int(datetime.now(timezone.utc).timestamp()),
         }
         return self.last_run
 
@@ -187,7 +195,7 @@ class GeminiAssistantImplementation:
             })
         return messages
 
-    async def wait_on_run(self, run: dict[str, Any]) -> dict[str, Any]:
+    async def wait_on_run(self, run: dict[str, Any], thread_id: Optional[str] = None) -> dict[str, Any]:
         # Gemini responses are synchronous in this shim, so run is already "completed".
         logger.debug(f"Gemini wait_on_run called for run {run.get('id')}, returning immediately.")
         return run
@@ -268,7 +276,7 @@ class GeminiAssistantImplementation:
             os.path.dirname(__file__), "conversations", "assistant"
         )
         os.makedirs(output_dir, exist_ok=True)
-        filename = datetime.utcnow().strftime(
+        filename = datetime.now(timezone.utc).strftime(
             f"conversation_gemini_{thread_id}_%Y%m%dT%H%M%SZ.json"
         )
         with open(os.path.join(output_dir, filename), "w", encoding="utf-8") as fh:

@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from dotenv import load_dotenv
@@ -22,7 +22,7 @@ LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 logging.basicConfig(
     filename=os.path.join(
-        LOG_DIR, datetime.utcnow().strftime("chat_api_%Y%m%dT%H%M%SZ.log")
+        LOG_DIR, datetime.now(timezone.utc).strftime("chat_api_%Y%m%dT%H%M%SZ.log")
     ),
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
@@ -80,7 +80,7 @@ class ChatAPIClient:
     def _default_path(self) -> str:
         base = os.path.join(os.path.dirname(__file__), "conversations", "chat")
         os.makedirs(base, exist_ok=True)
-        ts = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         return os.path.join(base, f"conversation_{ts}.json")
 
     def save_conversation_to_file(self, path: Optional[str] = None) -> None:

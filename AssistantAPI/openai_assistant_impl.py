@@ -202,6 +202,6 @@ class OpenAIAssistantImplementation:
             return
         out_dir = out_dir or os.path.join(os.path.dirname(__file__), "conversations", "assistant")
         os.makedirs(out_dir, exist_ok=True)
-        ts = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         with open(os.path.join(out_dir, f"conversation_openai_{thread_id}_{ts}.json"), "w", encoding="utf-8") as fh:
             json.dump(self.history[thread_id], fh, ensure_ascii=False, indent=2)
