@@ -59,22 +59,27 @@ from AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientF
 OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
 GEMINI_CHAT_MODELS = ["gemeni-2.5-flash"]#, "gemeni-2.5-pro"]
 
-OPENAI_ASSISTANT_MODEL = "gpt-4o"
-GEMINI_ASSISTANT_MODEL = "gemeni-2.5-flash" #"gemeni-2.5-pro"
+OPENAI_ASSISTANT_MODELS = ["gpt-4o", "o3-mini"]
+GEMINI_ASSISTANT_MODELS = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
 
 class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     # Helper method directly in the class
     async def _expect_capital_of_france(self, model_name: str) -> None:
-        test_logger.info(f"\n[ChatAPIClientTest] Testing basic response for model: {model_name}")
+        test_logger.info(f"Testing basic response for model: {model_name}")
         try:
             client = ChatAPIClient(model=model_name)
-            response = await client.send_message(
-                "What is the capital of France? Respond with only the city name."
-            )
+            prompt = "What is the capital of France? Respond with only the city name."
+            test_logger.debug(f"Sending prompt to {model_name}: '{prompt}'")
+            response = await client.send_message(prompt)
+            
+            # Log the actual response
+            test_logger.info(f"Received response from {model_name}: '{response}'") 
+            
             self.assertIsNotNone(response, f"Response from {model_name} should not be None")
-            # Adding a strip for potential leading/trailing newlines from some models
             self.assertEqual(response.strip().lower().rstrip("."), "paris", f"Model {model_name} failed to provide the correct capital. Got: '{response}'")
         except Exception as e:
+            # exc_info=True in the logger call will add traceback to the log file
+            test_logger.error(f"Test for model {model_name} failed with exception: {e}", exc_info=True) 
             self.fail(f"Test for model {model_name} failed with exception: {e}")
 
 # Factory for creating test methods for ChatAPIClient basic tests
@@ -107,7 +112,7 @@ else:
 
 
 class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
-    # Helper for assistant lifecycle tests
+    # _assistant_flow helper method remains THE SAME as in your current script
     async def _assistant_flow(
         self, client: AssistantAPIClientFacade, *,
         ready_confirm_phrase: str, secret_item_prompt: str, secret_item_expected: str,
@@ -115,13 +120,14 @@ class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(client.thread_id, "_assistant_flow requires client.thread_id to be set by init_assistant.")
 
         greeting_prompt = f"Hello! Please confirm you are ready by responding only with '{ready_confirm_phrase}'."
-        test_logger.info(f"\n[AssistantTest] Client Model: {client.resolved_model_name}, Thread: {client.thread_id}")
+        test_logger.info(f"[AssistantTest] Client Model: {client.resolved_model_name}, Thread: {client.thread_id}") # Removed leading \n
         test_logger.info(f"[AssistantTest] Sending greeting: '{greeting_prompt}'")
         await client.start_run(user_message=greeting_prompt)
         await client.wait_for_run_completion()
         latest_response = await client.get_latest_response()
         test_logger.info(f"[AssistantTest] Greeting response: '{latest_response}'")
         self.assertIsNotNone(latest_response, "Greeting response should not be None.")
+        # Allow for slight variations in punctuation if model adds it.
         self.assertIn(ready_confirm_phrase.lower(), latest_response.lower().strip().rstrip("."))
 
         test_logger.info(f"[AssistantTest] Asking for secret: '{secret_item_prompt}'")
@@ -132,80 +138,85 @@ class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(secret_response, "Secret response should not be None.")
         self.assertEqual(secret_response.strip().lower().rstrip("."), secret_item_expected.lower())
 
-    async def test_openai_assistant_lifecycle(self):
-        client = AssistantAPIClientFacade(model_name_for_creation=OPENAI_ASSISTANT_MODEL)
-        secret_number = "42"
-        assistant_name = f"Test OpenAI Lifecycle {uuid.uuid4().hex[:6]}"
+
+# Factory for creating test methods for AssistantAPIClient lifecycle tests
+def _create_assistant_lifecycle_test(model_name_for_creation: str, provider_type: str):
+    async def test_case(self: TestAssistantAPIClient):
+        test_logger.info(f"Starting Assistant Lifecycle Test for {provider_type} model: {model_name_for_creation}")
+
+        client = AssistantAPIClientFacade(model_name_for_creation=model_name_for_creation)
+
+        # Define secrets and prompts - these can be generic for the lifecycle test
+        secret_value = f"secret_{model_name_for_creation.replace('-', '_')[:10]}"
+        assistant_name = f"Test {provider_type} Lifecycle {model_name_for_creation} {uuid.uuid4().hex[:4]}"
         assistant_instructions = (
-            f"You are a test assistant. My secret number is {secret_number}. "
-            "If I ask for my secret number, reply only with the number itself."
+            f"You are a test assistant for model {model_name_for_creation}. My special value is '{secret_value}'. "
+            f"If I ask for my special value, reply only with '{secret_value}'."
         )
-        
+        ready_phrase = f"{model_name_for_creation} ready"
+
         created_assistant_id: Optional[str] = None
         try:
             await client.init_assistant(
                 name=assistant_name,
                 instructions=assistant_instructions,
-                model_override=OPENAI_ASSISTANT_MODEL
+                model_override=model_name_for_creation
             )
             created_assistant_id = client.assistant_id
-            self.assertIsNotNone(created_assistant_id, "OpenAI assistant ID should be set after init.")
-            self.assertIsNotNone(client.thread_id, "OpenAI thread ID should be set after init.")
+            self.assertIsNotNone(created_assistant_id, f"{provider_type} assistant ID ({model_name_for_creation}) should be set after init.")
+            self.assertIsNotNone(client.thread_id, f"{provider_type} thread ID ({model_name_for_creation}) should be set after init.")
 
             await self._assistant_flow(
                 client,
-                ready_confirm_phrase="Affirmative",
-                secret_item_prompt="What is my secret number?",
-                secret_item_expected=secret_number,
+                ready_confirm_phrase=ready_phrase,
+                secret_item_prompt="What is my special value?",
+                secret_item_expected=secret_value,
             )
-        finally:
-            if created_assistant_id: # Ensure an assistant was actually created before trying to delete
-                test_logger.info(f"[AssistantTest] Cleaning up OpenAI assistant: {created_assistant_id}")
-                self.assertTrue(await client.cleanup_client(keep_conversations=True), "OpenAI client cleanup should succeed.")
-            else:
-                 test_logger.info("[AssistantTest] No OpenAI assistant ID was created, skipping cleanup.")
 
+            # Specific check for Gemini Pro fallback if it was the intended model
+            if provider_type == "gemini" and "pro" in model_name_for_creation.lower():
+                if hasattr(client.impl, 'is_on_fallback_model') and client.impl.is_on_fallback_model:
+                    test_logger.info(f"[AssistantTest][{model_name_for_creation}] Gemini Fallback Occurred: Test ran on {client.impl.current_model_name}")
+                else:
+                    test_logger.info(f"[AssistantTest][{model_name_for_creation}] Gemini Test: Ran on primary model {client.impl.current_model_name} (no fallback needed or Pro succeeded).")
 
-    async def test_gemini_assistant_lifecycle(self):
-        # This test uses GEMINI_ASSISTANT_MODEL="gemeni-2.5-pro" to test fallback
-        client = AssistantAPIClientFacade(model_name_for_creation=GEMINI_ASSISTANT_MODEL)
-        secret_fruit = "mango"
-        assistant_name = f"Test Gemini Lifecycle {uuid.uuid4().hex[:6]}"
-        assistant_instructions = (
-            f"You are a test assistant. My secret fruit is '{secret_fruit}'. "
-            "If I ask for my secret fruit, reply only with the fruit name itself."
-        )
-        
-        created_assistant_id: Optional[str] = None # Gemini uses a local ID
-        try:
-            await client.init_assistant(
-                name=assistant_name,
-                instructions=assistant_instructions,
-                model_override=GEMINI_ASSISTANT_MODEL 
-            )
-            created_assistant_id = client.assistant_id # This is the local_assistant_id for Gemini
-            self.assertIsNotNone(created_assistant_id, "Gemini assistant ID should be set after init.")
-            self.assertIsNotNone(client.thread_id, "Gemini thread ID should be set after init.")
-
-            await self._assistant_flow(
-                client,
-                ready_confirm_phrase="All systems go",
-                secret_item_prompt="What is my secret fruit?",
-                secret_item_expected=secret_fruit,
-            )
-            # Verify if fallback occurred if Pro was used initially
-            if "pro" in GEMINI_ASSISTANT_MODEL.lower() and client.impl.is_on_fallback_model:
-                test_logger.info(f"[AssistantTest] Gemini Fallback Occurred: Test ran on {client.impl.current_model_name}")
-            elif "pro" in GEMINI_ASSISTANT_MODEL.lower():
-                 test_logger.info(f"[AssistantTest] Gemini Test: Ran on primary model {client.impl.current_model_name} (no fallback or Pro succeeded).")
-
-
+        except Exception as e:
+            test_logger.error(f"Assistant lifecycle test for {model_name_for_creation} failed during main flow.", exc_info=True)
+            self.fail(f"Assistant lifecycle test for {model_name_for_creation} failed: {e}")
         finally:
             if created_assistant_id:
-                test_logger.info(f"[AssistantTest] Cleaning up Gemini assistant config: {created_assistant_id}")
-                self.assertTrue(await client.cleanup_client(keep_conversations=True), "Gemini client cleanup (reset) should succeed.")
+                test_logger.info(f"[AssistantTest][{model_name_for_creation}] Cleaning up {provider_type} assistant: {created_assistant_id}")
+                cleanup_success = await client.cleanup_client(keep_conversations=True)
+                self.assertTrue(cleanup_success, f"{provider_type} client cleanup ({model_name_for_creation}) should succeed.")
             else:
-                test_logger.info("[AssistantTest] No Gemini assistant ID was configured, skipping cleanup.")
+                test_logger.info(f"[AssistantTest][{model_name_for_creation}] No {provider_type} assistant ID was established, skipping cleanup.")
+    return test_case
+
+# Dynamically add test methods to TestAssistantAPIClient
+_models_to_test_assistant_api = []
+
+if OPENAI_ASSISTANT_MODELS: # Check if list is not empty
+    for model_id in OPENAI_ASSISTANT_MODELS:
+        _models_to_test_assistant_api.append({"provider": "openai", "id": model_id})
+if GEMINI_ASSISTANT_MODELS: # Check if list is not empty
+    for model_id in GEMINI_ASSISTANT_MODELS:
+        _models_to_test_assistant_api.append({"provider": "gemini", "id": model_id})
+
+if not _models_to_test_assistant_api:
+    test_logger.info("WARNING: No models specified in OPENAI_ASSISTANT_MODELS or GEMINI_ASSISTANT_MODELS. No AssistantAPI lifecycle tests will be generated.")
+else:
+    for model_info in _models_to_test_assistant_api:
+        provider = model_info["provider"]
+        model_id = model_info["id"]
+        # Sanitize model_id for a valid method name
+        sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
+        test_method_name = f'test_{provider}_assistant_lifecycle_{sanitized_model_id}'
+        
+        # Use the correct factory function here
+        generated_function = _create_assistant_lifecycle_test(model_id, provider) 
+        setattr(TestAssistantAPIClient, test_method_name, generated_function)
+        test_logger.info(f"Dynamically created AssistantAPI test: {test_method_name}")
+
 
 if __name__ == "__main__":
     # For verbose output from tests if run directly
