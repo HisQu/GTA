@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Optional, Union
 
 import dotenv
 
@@ -31,10 +31,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Public facade --------------------------------------------------------------
 # ---------------------------------------------------------------------------
-GeminiMsg = Dict[str, Any]
-GeminiRun = Dict[str, Any]
-GeminiAssistant = Dict[str, Any]
-GeminiThreadId = str
+# Type Aliases
+OpenAIRun = Any # from openai.types.beta.threads.run import Run
+GeminiRunSim = dict[str, Any]
+AssistantObject = Any # from openai.types.beta.assistant import Assistant
+GeminiAssistantConfig = dict[str, Any]
 
 
 class AssistantAPIClient:
@@ -43,36 +44,51 @@ class AssistantAPIClient:
     # ---------------------------------------------------------------------
     # Construction ---------------------------------------------------------
     # ---------------------------------------------------------------------
-    def __init__(self, model_name_for_creation: str, assistant_id: Optional[str] = None):
-        """Create a client. If *assistant_id* is given, reuse it; otherwise, a new
-        assistant will be created using *model_name_for_creation* to decide the
-        provider (OpenAI vs Gemini).
-        """
-        self._env_path = os.path.join(os.path.dirname(__file__), ".env")
-        dotenv.load_dotenv(self._env_path)
 
-        self.model_name, self.api_type = resolve_model_api(model_name_for_creation)
-        logger.info("Client initialised for %s (model %s)", self.api_type, self.model_name)
+    def __init__(self, model_name_for_creation: str, assistant_id: Optional[str] = None):
+        self.initial_model_name = model_name_for_creation
+        self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation)
+        logger.info(f"AssistantAPIClient initialising for {self.api_type} with model '{self.resolved_model_name}' (user specified: '{model_name_for_creation}')")
 
         self.assistant_id: Optional[str] = assistant_id
+        self.assistant_obj: Optional[Union[AssistantObject, GeminiAssistantConfig]] = None
         self.thread_id: Optional[str] = None
-        self.run: Optional[Union[Any, GeminiRun]] = None
-        self.assistant_obj: Optional[Union[Any, GeminiAssistant]] = None
+        self.last_run_obj: Optional[Union[OpenAIRun, GeminiRunSim]] = None # Stores the actual run object/dict
+
+        # Implementation specific details
+        self.impl: Union[OpenAIAssistantImplementation, GeminiAssistantImplementation]
 
         if self.api_type == "openai":
-            key = os.getenv(OPENAI_API_KEY_ENV)
-            if not key:
-                raise EnvironmentError(f"{OPENAI_API_KEY_ENV} not set")
-            self.impl: Union[OpenAIAssistantImplementation, GeminiAssistantImplementation] = (
-                OpenAIAssistantImplementation(api_key=key, assistant_id=assistant_id)
+            api_key = os.getenv(OPENAI_API_KEY_ENV)
+            if not api_key:
+                raise EnvironmentError(f"Environment variable {OPENAI_API_KEY_ENV} not set for OpenAI.")
+            self.impl = OpenAIAssistantImplementation(api_key=api_key, assistant_id=self.assistant_id)
+        elif self.api_type == "google":
+            api_key = os.getenv(GOOGLE_API_KEY_ENV)
+            if not api_key:
+                raise EnvironmentError(f"Environment variable {GOOGLE_API_KEY_ENV} not set for Google Gemini.")
+            
+            pro_model_name, flash_model_name = None, None
+            # Determine Pro/Flash variants for fallback
+            if "pro" in self.resolved_model_name.lower():
+                pro_model_name = self.resolved_model_name
+                try: # Heuristic to find corresponding flash model
+                    flash_short_name = model_name_for_creation.lower().replace("pro", "flash")
+                    flash_model_name, _ = resolve_model_api(flash_short_name)
+                except ValueError:
+                    logger.warning(f"Could not auto-determine Flash model for Pro '{model_name_for_creation}'. Fallback might be limited.")
+            elif "flash" in self.resolved_model_name.lower():
+                 flash_model_name = self.resolved_model_name
+                 # Could try to find a pro, but primary fallback is Pro -> Flash
+
+            self.impl = GeminiAssistantImplementation(
+                api_key=api_key, model_name=self.resolved_model_name, assistant_id=self.assistant_id,
+                pro_model_name=pro_model_name, flash_model_name=flash_model_name
             )
         else:
-            key = os.getenv(GOOGLE_API_KEY_ENV)
-            if not key:
-                raise EnvironmentError(f"{GOOGLE_API_KEY_ENV} not set")
-            self.impl = GeminiAssistantImplementation(
-                api_key=key, model_name=self.model_name, assistant_id=assistant_id
-            )
+            raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.resolved_model_name}'.")
+        logger.debug(f"Client implementation type: {type(self.impl).__name__}")
+
 
     # ------------------------------------------------------------------
     # Convenience -------------------------------------------------------
@@ -84,129 +100,255 @@ class AssistantAPIClient:
     # ------------------------------------------------------------------
     # High-level operations --------------------------------------------
     # ------------------------------------------------------------------
-    async def initialize(self) -> None:
-        """Load an existing assistant if *assistant_id* was provided."""
-        await self.impl.initialize()
+    async def init_assistant(self, name: Optional[str] = None, instructions: Optional[str] = None, model_override: Optional[str] = None) -> None:
+        """
+        Initializes the assistant.
+        - If self.assistant_id is set (from constructor), attempts to load the existing assistant.
+        - Otherwise, if name & instructions are provided, creates a new assistant.
+        - A model for creation can be specified or defaults to the client's initial model.
+        - Ensures a thread is ready for interaction.
+        """
+        effective_model = self.resolved_model_name
+        if model_override:
+            resolved_override_model, api_type_override = resolve_model_api(model_override)
+            if api_type_override != self.api_type:
+                raise ValueError(f"Model override '{model_override}' belongs to a different API type ({api_type_override}) than client ({self.api_type}).")
+            effective_model = resolved_override_model
+            logger.info(f"Overriding model for init/creation to: {effective_model}")
+
+
+        if self.assistant_id and not (name and instructions): # Prioritize loading if ID exists and not explicitly creating new
+            logger.info(f"Attempting to load existing assistant '{self.assistant_id}'")
+            await self.impl.initialize() # Implementation handles loading its own assistant object
+            if self.api_type == "openai":
+                self.assistant_obj = self.impl.assistant
+                if not self.assistant_obj:
+                    logger.warning(f"Failed to load OpenAI assistant '{self.assistant_id}'. Clearing ID to allow creation.")
+                    self.assistant_id = None # Allow creation if loading failed
+                else:
+                    self.resolved_model_name = self.assistant_obj.model # Update model from loaded assistant
+            else: # Gemini
+                # Gemini's initialize is a no-op for loading state.
+                # If system_instruction is set in impl, it means it was "configured".
+                if self.impl.system_instruction and self.impl.current_model_name:
+                     self.assistant_obj = {"id": self.impl.local_assistant_id, "name": "Loaded Gemini Config", "instructions": self.impl.system_instruction, "model": self.impl.current_model_name, "object": "gemini_assistant_config"}
+                     self.resolved_model_name = self.impl.current_model_name
+                elif name and instructions: # ID was given, but no config found, so create with given params
+                    logger.info(f"Gemini assistant_id '{self.assistant_id}' provided, but no existing config found. Will create with new params.")
+                else: # ID provided, but no config and no new params to create
+                    logger.warning(f"Gemini assistant_id '{self.assistant_id}' provided, but no configuration loaded or provided. Clearing ID to allow creation.")
+                    self.assistant_id = None
+
+
+        if not self.assistant_id and name and instructions:
+            logger.info(f"Creating new assistant. Name='{name}', Model='{effective_model}'")
+            assistant_data, thread_data = await self.impl.create_assistant(name, instructions, effective_model)
+            self.assistant_obj = assistant_data
+            if self.api_type == "openai":
+                self.assistant_id = assistant_data.id
+                self.thread_id = thread_data.id # OpenAI impl create_assistant returns assistant and thread
+            else: # Gemini
+                self.assistant_id = assistant_data["id"]
+                self.thread_id = thread_data # Gemini impl create_assistant returns config_dict and thread_id string
+            self.resolved_model_name = effective_model # Model used for creation
+            logger.info(f"Created assistant '{self.assistant_id}' with thread '{self.thread_id}' using model '{self.resolved_model_name}'.")
+        
+        elif not self.assistant_obj and not self.assistant_id : # If neither loaded nor created
+             raise ValueError("Assistant could not be initialized: No ID to load, and name/instructions missing for creation.")
+        
+        # Ensure a thread is active if one wasn't created/assigned during assistant creation/loading
+        if not self.thread_id:
+            if self.api_type == "openai" and self.impl.thread_id : # check if impl has one from previous ops
+                self.thread_id = self.impl.thread_id
+            elif self.api_type == "google" and self.impl.current_thread_id:
+                self.thread_id = self.impl.current_thread_id
+            else:
+                logger.info("No active thread found, creating a new one.")
+                await self.start_new_thread() # This sets self.thread_id
+
+        logger.info(f"Client ready. Assistant ID: '{self.assistant_id}', Thread ID: '{self.thread_id}', Model: '{self.resolved_model_name}'.")
+
+
+    async def update_system_prompt(self, new_prompt: str) -> None:
+        if not self.assistant_id or not self.assistant_obj:
+            raise RuntimeError("Assistant not initialized. Cannot update system prompt.")
+        logger.info(f"Updating system prompt for assistant '{self.assistant_id}' to: '{new_prompt[:100]}...'")
         if self.api_type == "openai":
-            self.assistant_obj = self.impl.assistant
-            if self.impl.assistant_id and not self.assistant_id:
-                self.assistant_id = self.impl.assistant_id
+            self.assistant_obj = await self.impl.update_assistant_prompt(new_prompt)
+        else: # Gemini
+            self.assistant_obj = await self.impl.update_assistant_prompt(self.assistant_id, new_prompt)
+        logger.info("System prompt updated successfully.")
 
-    async def create_assistant(
-        self, name: str, instructions: str, model: str
-    ) -> Tuple[Union[Any, GeminiAssistant], Union[Any, GeminiThreadId]]:
-        """Create a brand-new assistant and its first thread."""
-        resolved_model, api_type = resolve_model_api(model)
-        if api_type != self.api_type:
-            raise ValueError("Model and client provider mismatch")
-
-        # Update Gemini impl model name if user overrides it here.
-        if self.api_type == "google":
-            self.impl.model_name = resolved_model
-
-        assistant, thread = await self.impl.create_assistant(
-            name, instructions, resolved_model
-        )
-        self.assistant_obj = assistant
-        self.thread_id = thread.id if self.api_type == "openai" else thread
-        self.assistant_id = assistant.id if hasattr(assistant, "id") else assistant.get("id")
-
+    async def start_new_thread(self) -> str:
+        if not self.assistant_id: # An assistant (even conceptual for Gemini) must exist
+            raise RuntimeError("Assistant not initialized. Cannot create a new thread without an assistant context.")
+        logger.info("Starting a new thread...")
+        thread_obj_or_id = await self.impl.create_thread()
         if self.api_type == "openai":
-            self._save_to_env("ASSISTANT_ID", self.assistant_id)
+            self.thread_id = thread_obj_or_id.id
+            self.impl.thread_id = self.thread_id # Keep impl in sync if it uses self.thread_id
+        else: # Gemini
+            self.thread_id = thread_obj_or_id
+            self.impl.current_thread_id = self.thread_id # Keep impl in sync
+        
+        self.last_run_obj = None # Reset last run for the new thread
+        logger.info(f"Started new thread: '{self.thread_id}'")
+        return self.thread_id
 
-        return assistant, thread
-
-    # Threads -----------------------------------------------------------
-    async def create_thread(self) -> Union[Any, GeminiThreadId]:
-        """Start a new conversation thread."""
-        thread = await self.impl.create_thread()
-        self.thread_id = thread.id if self.api_type == "openai" else thread
-        return thread
-
-    # Runs & messages ---------------------------------------------------
-    async def submit_message_to_assistant(
-        self, message: str, thread_id: Optional[str] = None
-    ) -> Union[Any, GeminiRun]:
-        """Send *message* and return the resulting run information."""
-        self.thread_id = thread_id or self.thread_id
+    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> Union[str, None]:
         if not self.thread_id:
-            raise ValueError("No thread_id available – create a thread first")
-        self.run = await self.impl.submit_message_to_assistant(message, self.thread_id)
-        return self.run
+            raise RuntimeError("No active thread. Call start_new_thread() or init_assistant() first.")
+        if previous_conversation:
+            # This is complex. For OpenAI, messages are added to the thread.
+            # For Gemini, history is part of ChatSession. This facade doesn't directly manage Gemini history injection mid-stream.
+            logger.warning("'previous_conversation' argument in start_run is not fully supported for hydrating arbitrary history in this facade version.")
 
-    async def wait_on_run(self) -> Union[Any, GeminiRun]:
-        """Block until the current run finishes (no-op for Gemini)."""
-        if not self.run:
-            raise ValueError("No run in progress")
-        self.run = await self.impl.wait_on_run(self.run, self.thread_id)
-        return self.run
+        logger.info(f"Starting run in thread '{self.thread_id}' with message: '{user_message[:50]}...'")
+        self.last_run_obj = await self.impl.submit_message_to_assistant(user_message, self.thread_id)
+        
+        if self.api_type == "openai":
+            logger.info(f"OpenAI Run '{self.last_run_obj.id}' started with status '{self.last_run_obj.status}'.")
+            return self.last_run_obj.id
+        else: # Gemini (simulated run)
+            run_id = self.last_run_obj.get("id")
+            logger.info(f"Gemini interaction completed (simulated run ID: '{run_id}').")
+            return run_id # Simulated run ID
 
-    async def get_response_messages(self) -> List[Union[Any, GeminiMsg]]:
-        """Return all messages in the current thread."""
+    async def wait_for_run_completion(self) -> Any:
+        if not self.last_run_obj:
+            raise ValueError("No run has been started to wait for.")
+        
+        run_identifier = self.last_run_obj.id if self.api_type == "openai" else self.last_run_obj.get("id")
+        logger.info(f"Waiting for run '{run_identifier}' in thread '{self.thread_id}' to complete...")
+        
+        # Pass the specific run object and thread_id to the implementation's wait method
+        self.last_run_obj = await self.impl.wait_on_run(self.last_run_obj, self.thread_id)
+        
+        status = self.last_run_obj.status if self.api_type == "openai" else self.last_run_obj.get("status")
+        logger.info(f"Run '{run_identifier}' finished with status: '{status}'.")
+        return self.last_run_obj
+
+    async def get_latest_response(self) -> Optional[str]:
         if not self.thread_id:
-            raise ValueError("No active thread")
-        return await self.impl.get_response_messages(self.thread_id)
+            raise RuntimeError("No active thread to get a response from.")
+        
+        logger.debug(f"Fetching latest response from thread '{self.thread_id}'.")
+        all_messages = await self.impl.get_response_messages(self.thread_id)
+        
+        latest_content_tuple = self.impl.get_latest_message_content(all_messages) # (text, annotations) or None
+        
+        if latest_content_tuple:
+            response_text = latest_content_tuple[0]
+            logger.info(f"Latest assistant response in thread '{self.thread_id}': '{response_text[:100]}...'")
+            return response_text
+        logger.info(f"No assistant response found in thread '{self.thread_id}'.")
+        return None
 
-    # Content helpers ---------------------------------------------------
-    def get_message_contents(self, messages: List[Any]):
-        return self.impl.extract_message_content(messages)
+    async def restart_thread(self) -> str:
+        logger.info(f"Restarting thread. Current thread ID: '{self.thread_id}'.")
+        if self.api_type == "openai" and self.thread_id:
+            # OpenAI threads persist on server unless deleted. This just orphans the client's reference.
+            logger.info(f"OpenAI thread '{self.thread_id}' will be orphaned client-side. Server-side deletion is not automatic on restart.")
+        # For Gemini, current impl's create_thread will make a new one; old one might still be in self.impl.threads
+        # if not explicitly cleaned up, but self.thread_id will point to the new one.
+        return await self.start_new_thread() # This will create a new thread and update self.thread_id
 
-    def get_latest_message_content(self, messages: List[Any]):
-        return self.impl.get_latest_message_content(messages)
+    async def cleanup_client(self, keep_conversations: bool = False) -> bool:
+        logger.info(f"Initiating cleanup for assistant '{self.assistant_id}'.")
+        deleted_successfully = False
+        if self.assistant_id:
+            # Ensure the impl has the correct assistant_id if it relies on its internal state
+            if self.api_type == "openai":
+                self.impl.assistant_id = self.assistant_id 
+            # For Gemini, self.impl.local_assistant_id should align if created by this client instance.
+            
+            deleted_successfully = await self.impl.delete_assistant()
+            if deleted_successfully:
+                logger.info(f"Assistant '{self.assistant_id}' (or its configuration) was processed for deletion/reset by implementation.")
+            else:
+                logger.warning(f"Implementation reported failure or no action for deleting/resetting assistant '{self.assistant_id}'.")
+        else:
+            logger.info("No assistant ID was set on the client; no server-side deletion/reset attempted.")
+            deleted_successfully = True # Considered success as there's nothing to delete
 
-    # File management ---------------------------------------------------
-    async def upload_file_to_assistant(self, path: str):
-        return await self.impl.upload_file_to_assistant(path)
+        # Clear local state
+        self.assistant_id = None
+        self.assistant_obj = None
+        self.thread_id = None
+        self.last_run_obj = None
+        
+        if not keep_conversations:
+            # Placeholder for deleting saved conversation files
+            logger.info("Cleanup: 'keep_conversations=False' - physical log deletion not yet implemented in facade.")
+        
+        logger.info("Client cleanup process finished.")
+        return deleted_successfully
 
-    async def update_assistant_files(self, file_ids: List[str], tools: List[Dict[str, Any]] | None = None):
-        if not self.assistant_id:
-            raise ValueError("Assistant not created")
-        self.assistant_obj = await self.impl.update_assistant_files(
-            self.assistant_id, file_ids, tools
-        )
-        return self.assistant_obj
-
-    async def update_assistant_prompt(self, prompt: str):
-        if not self.assistant_id:
-            raise ValueError("Assistant not created")
-        self.assistant_obj = await self.impl.update_assistant_prompt(
-            self.assistant_id, prompt
-        )
-        return self.assistant_obj
-
-    # Persistence -------------------------------------------------------
-    def save_conversation_to_file(self):
+    def save_conversation_log(self, output_dir: Optional[str] = None) -> None:
         if not self.thread_id:
-            logger.warning("No thread to save")
+            logger.warning("No active thread to save conversation from.")
             return
-        out_dir = os.path.join(os.path.dirname(__file__), "conversations", "assistant")
-        self.impl.save_conversation_to_file(self.thread_id, output_dir=out_dir)
 
-    # Deletion ----------------------------------------------------------
-    async def delete_assistant(self) -> bool:
-        ok = await self.impl.delete_assistant()
-        if ok:
-            self.assistant_id = None
-            self.assistant_obj = None
-        return ok
+        # Determine default directory based on API type
+        api_type_str = "openai" if self.api_type == "openai" else "gemini"
+        if output_dir is None:
+            # Ensure consistent path construction relative to assistant_api.py's location
+            base_conv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "conversations") # Up one then into conversations
+            output_dir = os.path.join(base_conv_path, f"assistant_{api_type_str}")
+        
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            self.impl.save_conversation_to_file(self.thread_id, output_dir=output_dir)
+            logger.info(f"Conversation for thread '{self.thread_id}' attempted to be saved by implementation in '{output_dir}'.")
+        except Exception as e:
+            logger.error(f"Error during save_conversation_log for thread '{self.thread_id}': {e}")
 
 
 # ---------------------------------------------------------------------------
 # Minimal CLI test -----------------------------------------------------------
 # ---------------------------------------------------------------------------
 async def _demo():
-    """Small demonstration when run directly."""
-    client = AssistantAPIClient("gpt-4o")
-    await client.initialize()
+    print("AssistantAPIClient Demo")
+    try:
+        # Test with OpenAI
+        print("\n--- OpenAI Demo ---")
+        # Ensure OPENAI_API_KEY is set in your environment
+        if not os.getenv(OPENAI_API_KEY_ENV):
+            print(f"{OPENAI_API_KEY_ENV} not set. Skipping OpenAI demo.")
+        else:
+            openai_client = AssistantAPIClient(model_name_for_creation="gpt-4o")
+            await openai_client.init_assistant(name="OpenAI Demo Assistant", instructions="You are a witty and concise assistant.")
+            
+            await openai_client.start_run(user_message="Hello, OpenAI! Tell me a fun fact about programming.")
+            await openai_client.wait_for_run_completion()
+            response = await openai_client.get_latest_response()
+            print(f"OpenAI Response: {response}")
+            openai_client.save_conversation_log()
+            await openai_client.cleanup_client()
 
-    if not client.assistant_id:
-        await client.create_assistant("Demo", "You are concise.", "gpt-4o")
-    await client.create_thread()
-    await client.submit_message_to_assistant("Hello! How are you?")
-    await client.wait_on_run()
-    msgs = await client.get_response_messages()
-    print(client.get_latest_message_content(msgs)[0])
+        # Test with Gemini
+        print("\n--- Gemini Demo ---")
+        # Ensure GOOGLE_API_KEY is set
+        if not os.getenv(GOOGLE_API_KEY_ENV):
+            print(f"{GOOGLE_API_KEY_ENV} not set. Skipping Gemini demo.")
+        else:
+            # Use "gemeni-2.5-pro" to test fallback, or "gemeni-2.5-flash" for direct flash
+            gemini_client = AssistantAPIClient(model_name_for_creation="gemeni-2.5-pro") # Test Pro, expects fallback
+            await gemini_client.init_assistant(name="Gemini Demo Assistant", instructions="You are a poetic and brief assistant.")
+            
+            await gemini_client.start_run(user_message="Hello, Gemini! Write a short poem about code.")
+            await gemini_client.wait_for_run_completion() # Gemini is sync, but good for consistency
+            response_gemini = await gemini_client.get_latest_response()
+            print(f"Gemini Response: {response_gemini}")
+            gemini_client.save_conversation_log()
+            await gemini_client.cleanup_client()
 
+    except Exception as e:
+        print(f"An error occurred during the demo: {e}")
+        import traceback
+        traceback.print_exc()
 
 if __name__ == "__main__":
+    # Setup basic logging for demo
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
     asyncio.run(_demo())

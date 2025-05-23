@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from dotenv import load_dotenv
 
@@ -68,7 +68,7 @@ class ChatAPIClient:
     # ------------------------------------------------------------------
     # History -----------------------------------------------------------
     # ------------------------------------------------------------------
-    def get_conversation_history(self) -> List[Dict[str, Any]]:
+    def get_conversation_history(self) -> list[dict[str, Any]]:
         return self.impl.get_conversation_history()
 
     def pretty_print_conversation(self) -> None:

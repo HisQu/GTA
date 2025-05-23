@@ -3,7 +3,7 @@ import json
 import uuid
 import logging
 from datetime import datetime, timezone
-from typing import Dict, List, Any, Optional, Tuple
+from typing import Any, Optional
 
 import backoff
 import google.generativeai as genai
@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 # Exceptions that merit a retry via backoff
 GEMINI_RETRYABLE_EXCEPTIONS = (
-    google_exceptions.ResourceExhausted,
+    # google_exceptions.ResourceExhausted,
     google_exceptions.DeadlineExceeded,
     google_exceptions.ServiceUnavailable,
     google_exceptions.InternalServerError,
@@ -21,132 +21,178 @@ GEMINI_RETRYABLE_EXCEPTIONS = (
 
 
 class GeminiAssistantImplementation:
-    """Light‑weight wrapper mimicking the OpenAI Assistants interface for Google Gemini."""
+    """Light-weight wrapper mimicking the OpenAI Assistants interface for Google Gemini."""
 
-    def __init__(self, api_key: str, model_name: str, assistant_id: Optional[str] = None):
+    def __init__(self, api_key: str, model_name: str, assistant_id: Optional[str] = None,
+                 pro_model_name: Optional[str] = None, flash_model_name: Optional[str] = None):
         genai.configure(api_key=api_key)
-        self.model_name = model_name
+        self.initial_model_name = model_name # Model specified by user or facade
+        self.current_model_name = model_name # Model currently in active use
         self.local_assistant_id = assistant_id or str(uuid.uuid4())
 
+        self.pro_model_name = pro_model_name
+        self.flash_model_name = flash_model_name
+        self.is_on_fallback_model = (self.current_model_name == self.flash_model_name and self.pro_model_name is not None)
+        
         self.system_instruction: Optional[str] = None
         self.generative_model: Optional[genai.GenerativeModel] = None
 
-        self.threads: Dict[str, genai.ChatSession] = {}
-        self.history: Dict[str, List[Dict[str, Any]]] = {}
+        self.threads: dict[str, genai.ChatSession] = {}
+        self.history: dict[str, list[dict[str, Any]]] = {}
         self.current_thread_id: Optional[str] = None
-        self.last_run: Optional[Dict[str, Any]] = None
-        self.files: Dict[str, Any] = {}
+        self.last_run: Optional[dict[str, Any]] = None
+        self.files: dict[str, Any] = {} # For file uploads, if used
 
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
-    def _model(self) -> genai.GenerativeModel:
-        """Return an initialized generative model, creating it on demand."""
-        if self.generative_model and self.generative_model.system_instruction == self.system_instruction:
+    def _get_model(self, force_refresh: bool = False) -> genai.GenerativeModel:
+        if self.generative_model and \
+           self.generative_model.model_name == self.current_model_name and \
+           self.generative_model.system_instruction == self.system_instruction and \
+           not force_refresh:
             return self.generative_model
+        
+        logger.info(f"Initializing Gemini Model: {self.current_model_name} with system instruction: '{self.system_instruction}'")
         self.generative_model = genai.GenerativeModel(
-            model_name=self.model_name, system_instruction=self.system_instruction
+            model_name=self.current_model_name,
+            system_instruction=self.system_instruction
         )
         return self.generative_model
 
     # ---------------------------------------------------------------------
-    # Public API (OpenAI‑style shim)
+    # Public API (OpenAI-style shim)
     # ---------------------------------------------------------------------
     async def initialize(self) -> None:
-        """No‑op placeholder for compatibility with facade."""
+        """No-op placeholder for compatibility with facade."""
+        if self.system_instruction:
+            self._get_model()
         return None
 
     async def create_assistant(
         self, name: str, instructions: str, model: str
-    ) -> Tuple[Dict[str, Any], str]:
-        """Set system instructions and create an initial chat thread."""
+    ) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
-        assistant = {
-            "id": self.local_assistant_id,
-            "name": name,
-            "instructions": instructions,
-            "model": self.model_name,
+        self.current_model_name = model # Update current model if specified directly
+        
+        # Update fallback status based on the new model
+        if self.pro_model_name and self.flash_model_name:
+            if self.current_model_name == self.pro_model_name:
+                self.is_on_fallback_model = False
+            elif self.current_model_name == self.flash_model_name:
+                self.is_on_fallback_model = True
+        
+        self._get_model(force_refresh=True) # Ensure model object reflects new instructions/model
+
+        assistant_config = {
+            "id": self.local_assistant_id, "name": name,
+            "instructions": instructions, "model": self.current_model_name,
             "object": "gemini_assistant_config",
         }
         thread_id = await self.create_thread()
-        return assistant, thread_id
+        logger.info(f"Gemini assistant config created/updated: {name}, Model: {self.current_model_name}")
+        return assistant_config, thread_id
 
     async def create_thread(self) -> str:
-        """Start a new chat session and return its thread ID."""
         thread_id = str(uuid.uuid4())
-        self.threads[thread_id] = self._model().start_chat(history=[])
+        # Ensure the model object is current before starting a chat
+        active_model = self._get_model()
+        self.threads[thread_id] = active_model.start_chat(history=[])
         self.history[thread_id] = []
         self.current_thread_id = thread_id
+        logger.debug(f"Created new Gemini thread {thread_id} with model {active_model.model_name}")
         return thread_id
 
-    def _log_message(self, thread_id: str, role: str, content: str, annotations: List[Any] = None) -> None:
-        self.history.setdefault(thread_id, []).append(
-            {
-                "role": role,
-                "content": content,
-                "annotations": annotations or [],
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-        )
+    def _log_message(self, thread_id: str, role: str, content: str, annotations: list[Any] = None) -> None:
+        self.history.setdefault(thread_id, []).append({
+            "role": role, "content": content,
+            "annotations": annotations or [],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
 
-    @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=5)
+    @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=3)
+    async def _send_message_with_fallback_handling(self, chat_session: genai.ChatSession, message_content: str, current_thread_id: str) -> genai.generation.GenerateContentResponse:
+        try:
+            return await chat_session.send_message_async(message_content)
+        except google_exceptions.ResourceExhausted as e:
+            logger.warning(f"ResourceExhausted for {self.current_model_name} in thread {current_thread_id}: {e}")
+            can_fallback = (
+                "free quota tier" in str(e).lower() and # Check specific error type
+                self.current_model_name == self.pro_model_name and
+                self.flash_model_name and
+                not self.is_on_fallback_model # Not already on fallback
+            )
+            if can_fallback:
+                logger.info(f"Attempting fallback from Pro model {self.pro_model_name} to Flash model {self.flash_model_name} for thread {current_thread_id}.")
+                self.current_model_name = self.flash_model_name
+                self.is_on_fallback_model = True
+                
+                # Re-initialize the underlying generative_model instance for future use
+                self._get_model(force_refresh=True)
+                history_for_new_session = []
+                if current_thread_id in self.history:
+                    for msg_log in self.history[current_thread_id]:
+                        history_for_new_session.append({'role': 'user' if msg_log['role'] == 'user' else 'model', 'parts': [msg_log['content']]})
+
+
+                logger.info(f"Re-creating chat session for thread {current_thread_id} with new model {self.current_model_name} and {len(history_for_new_session)} history entries.")
+                new_chat_session = self._get_model().start_chat(history=history_for_new_session)
+                self.threads[current_thread_id] = new_chat_session # Update the session for the thread
+                
+                logger.info(f"Retrying message on fallback model {self.current_model_name} for thread {current_thread_id}.")
+                return await new_chat_session.send_message_async(message_content)
+            else:
+                raise
+        except Exception as e:
+            logger.error(f"Failed to send message after retries with {self.current_model_name}: {e}")
+            raise
+
     async def submit_message_to_assistant(
         self, message_content: str, thread_id: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """Send a message and return a simulated OpenAI Run object."""
-        thread_id = thread_id or self.current_thread_id
-        if thread_id not in self.threads:
-            raise ValueError("Invalid thread ID")
+    ) -> dict[str, Any]:
+        active_thread_id = thread_id or self.current_thread_id
+        if not active_thread_id or active_thread_id not in self.threads:
+            raise ValueError(f"Invalid or missing thread ID: {active_thread_id}. Available: {list(self.threads.keys())}")
 
-        self._log_message(thread_id, "user", message_content)
-        chat = self.threads[thread_id]
-        response = await chat.send_message_async(message_content)
-        self._log_message(thread_id, "assistant", response.text)
+        self._log_message(active_thread_id, "user", message_content)
+        chat = self.threads[active_thread_id]
+        
+        response = await self._send_message_with_fallback_handling(chat, message_content, active_thread_id)
+        
+        self._log_message(active_thread_id, "assistant", response.text)
 
         run_id = str(uuid.uuid4())
         self.last_run = {
-            "id": run_id,
-            "thread_id": thread_id,
-            "assistant_id": self.local_assistant_id,
-            "status": "completed",
-            "model": self.model_name,
+            "id": run_id, "thread_id": active_thread_id,
+            "assistant_id": self.local_assistant_id, "status": "completed",
+            "model": self.current_model_name, # Reflect model used, potentially fallback
             "created_at": int(datetime.utcnow().timestamp()),
         }
         return self.last_run
 
-    async def get_response_messages(self, thread_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Return message history formatted like OpenAI thread messages."""
-        thread_id = thread_id or self.current_thread_id
-        messages: List[Dict[str, Any]] = []
-        for idx, msg in enumerate(self.history.get(thread_id, [])):
-            messages.append(
-                {
-                    "id": f"msg_{thread_id}_{idx}",
-                    "object": "thread.message",
-                    "created_at": int(datetime.fromisoformat(msg["timestamp"]).timestamp()),
-                    "thread_id": thread_id,
-                    "role": msg["role"],
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": {"value": msg["content"], "annotations": msg["annotations"]},
-                        }
-                    ],
-                    "assistant_id": self.local_assistant_id if msg["role"] == "assistant" else None,
-                    "run_id": self.last_run["id"] if msg["role"] == "assistant" else None,
-                    "file_ids": [],
-                    "metadata": {},
-                }
-            )
+    async def get_response_messages(self, thread_id: Optional[str] = None) -> list[dict[str, Any]]:
+        active_thread_id = thread_id or self.current_thread_id
+        if not active_thread_id:
+             raise ValueError("No thread ID specified or active.")
+        messages: list[dict[str, Any]] = []
+        for idx, msg_log in enumerate(self.history.get(active_thread_id, [])):
+            messages.append({
+                "id": f"msg_{active_thread_id}_{idx}", "object": "thread.message",
+                "created_at": int(datetime.fromisoformat(msg_log["timestamp"]).timestamp()),
+                "thread_id": active_thread_id, "role": msg_log["role"],
+                "content": [{"type": "text", "text": {"value": msg_log["content"], "annotations": msg_log["annotations"]}}],
+                "assistant_id": self.local_assistant_id if msg_log["role"] == "assistant" else None,
+                "run_id": self.last_run["id"] if self.last_run and msg_log["role"] == "assistant" and self.last_run.get("thread_id") == active_thread_id else None,
+                "file_ids": [], "metadata": {},
+            })
         return messages
 
-    async def wait_on_run(
-        self, run: Dict[str, Any], thread: Optional[Any] = None
-    ) -> Dict[str, Any]:
-        """Gemini responds synchronously; simply return the run dict."""
+    async def wait_on_run(self, run: dict[str, Any]) -> dict[str, Any]:
+        # Gemini responses are synchronous in this shim, so run is already "completed".
+        logger.debug(f"Gemini wait_on_run called for run {run.get('id')}, returning immediately.")
         return run
 
-    async def upload_file_to_assistant(self, path_to_file: str) -> Dict[str, Any]:
+    async def upload_file_to_assistant(self, path_to_file: str) -> dict[str, Any]:
         """Upload a file to Google storage for later retrieval."""
         filename = os.path.basename(path_to_file)
         file_obj = genai.upload_file(path=path_to_file, display_name=filename)
@@ -164,35 +210,37 @@ class GeminiAssistantImplementation:
         }
 
     async def update_assistant_files(
-        self, assistant_id: str, file_ids: List[str], tools: Optional[List[Dict[str, Any]]] = None
-    ) -> Dict[str, Any]:
+        self, assistant_id: str, file_ids: list[str], tools: Optional[list[dict[str, Any]]] = None
+    ) -> dict[str, Any]:
         """Store file and tool references; Gemini uses them at prompt time."""
         return {
             "id": assistant_id,
             "instructions": self.system_instruction,
-            "model": self.model_name,
+            "model": self.current_model_name,
             "file_ids_associated": file_ids,
             "tools_configured": tools,
             "object": "gemini_assistant_config",
         }
 
-    async def update_assistant_prompt(self, assistant_id: str, prompt: str) -> Dict[str, Any]:
-        """Replace the system prompt and recreate the model."""
+    async def update_assistant_prompt(self, assistant_id: str, prompt: str) -> dict[str, Any]:
+        # assistant_id is local_assistant_id for Gemini
+        if self.local_assistant_id != assistant_id:
+            logger.warning(f"Attempt to update prompt for non-matching assistant_id: {assistant_id} (expected {self.local_assistant_id})")
+        
         self.system_instruction = prompt
-        self._model()
+        self._get_model(force_refresh=True) # Recreate model with new instructions
+        logger.info(f"Gemini assistant ({self.local_assistant_id}) system instruction updated.")
         return {
-            "id": assistant_id,
-            "instructions": prompt,
-            "model": self.model_name,
-            "object": "gemini_assistant_config",
+            "id": self.local_assistant_id, "instructions": prompt,
+            "model": self.current_model_name, "object": "gemini_assistant_config",
         }
 
     # ------------------------------------------------------------------
     # Convenience helpers
     # ------------------------------------------------------------------
-    def extract_message_content(self, messages: List[Dict[str, Any]]) -> List[Tuple[str, List[Any]]]:
+    def extract_message_content(self, messages: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
         """Return (text, annotations) pairs for given messages."""
-        extracted: List[Tuple[str, List[Any]]] = []
+        extracted: list[tuple[str, list[Any]]] = []
         for message in messages:
             for block in message.get("content", []):
                 if block.get("type") == "text":
@@ -202,8 +250,8 @@ class GeminiAssistantImplementation:
         return extracted
 
     def get_latest_message_content(
-        self, messages: List[Dict[str, Any]]
-    ) -> Optional[Tuple[str, List[Any]]]:
+        self, messages: list[dict[str, Any]]
+    ) -> Optional[tuple[str, list[Any]]]:
         """Return content of the last message, if any."""
         if not messages:
             return None
@@ -230,4 +278,5 @@ class GeminiAssistantImplementation:
         """Reset system instructions and model."""
         self.system_instruction = None
         self.generative_model = None
+        logger.info(f"Gemini assistant configuration ({self.local_assistant_id}) has been reset.")
         return True

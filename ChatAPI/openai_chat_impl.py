@@ -4,9 +4,8 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any
 
-import asyncio
 import backoff
 from openai import AsyncOpenAI, RateLimitError
 
@@ -21,7 +20,7 @@ class OpenAIChatImplementation:
         self.client = AsyncOpenAI(api_key=api_key)
         self.model_name = model_name
         self.system_prompt = prompt
-        self.history: List[Dict[str, Any]] = []
+        self.history: list[dict[str, Any]] = []
         if prompt:
             self.history.append({"role": "system", "content": prompt})
 
@@ -34,8 +33,8 @@ class OpenAIChatImplementation:
     def _record(self, role: str, content: str) -> None:
         self.history.append({"role": role, "content": content, "timestamp": self._now()})
 
-    def _make_messages(self, user_text: str) -> List[Dict[str, str]]:
-        msgs: List[Dict[str, str]] = []
+    def _make_messages(self, user_text: str) -> list[dict[str, str]]:
+        msgs: list[dict[str, str]] = []
         if self.system_prompt:
             msgs.append({"role": "system", "content": self.system_prompt})
         msgs.append({"role": "user", "content": user_text})
@@ -72,7 +71,7 @@ class OpenAIChatImplementation:
     # ------------------------------------------------------------------
     # History & persistence --------------------------------------------
     # ------------------------------------------------------------------
-    def get_conversation_history(self) -> List[Dict[str, Any]]:
+    def get_conversation_history(self) -> list[dict[str, Any]]:
         """Return the full in-memory transcript."""
         return self.history
 

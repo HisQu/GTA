@@ -4,7 +4,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any
 
 import backoff
 import google.generativeai as genai
@@ -36,7 +36,7 @@ class GeminiChatImplementation:
             system_instruction=prompt or None,
         )
         self._chat_session = self._model.start_chat(history=[])
-        self._history: List[Dict[str, Any]] = []
+        self._history: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------
     # Internal helpers --------------------------------------------------
@@ -72,7 +72,7 @@ class GeminiChatImplementation:
     # ------------------------------------------------------------------
     # History & I/O -----------------------------------------------------
     # ------------------------------------------------------------------
-    def get_conversation_history(self) -> List[Dict[str, Any]]:
+    def get_conversation_history(self) -> list[dict[str, Any]]:
         """Return the in-memory message list."""
         return self._history
 
