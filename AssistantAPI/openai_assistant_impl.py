@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import backoff
@@ -99,7 +99,7 @@ class OpenAIAssistantImplementation:
             thread_id=self.thread_id, role="user", content=text
         )
         self.history[self.thread_id].append(
-            {"role": "user", "content": text, "ts": datetime.utcnow().isoformat()}
+            {"role": "user", "content": text, "ts": datetime.now(timezone.utc).isoformat()}
         )
         return await self._create_run()
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import backoff
@@ -43,7 +43,7 @@ class GeminiChatImplementation:
     # ------------------------------------------------------------------
     def _record(self, role: str, content: str) -> None:
         self._history.append(
-            {"role": role, "content": content, "timestamp": datetime.utcnow().isoformat()}
+            {"role": role, "content": content, "timestamp": datetime.now(timezone.utc).isoformat()}
         )
 
     # ------------------------------------------------------------------

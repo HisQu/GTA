@@ -2,7 +2,7 @@ import os
 import json
 import uuid
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
 
 import backoff
@@ -85,7 +85,7 @@ class GeminiAssistantImplementation:
                 "role": role,
                 "content": content,
                 "annotations": annotations or [],
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         )
 

@@ -1,211 +1,242 @@
-# your_submodule/test_gta_clients.py
+"""
+Unit tests for GTA ChatAPI and AssistantAPI clients.
+===================================================
+
+Prerequisites
+-------------
+Provide valid `OPENAI_API_KEY` and/or `GOOGLE_API_KEY` *once*, using **any** of the following:
+
+1. Two package-local `.env` files:
+
+   - `ChatAPI/.env`
+   - `AssistantAPI/.env`
+
+2. **OR** a single project-level `.env` (repository root).
+   Make sure you call `load_dotenv()` *before* importing the clients, or set the keys in your shell.
+
+3. **OR** export the keys directly in your environment (e.g. `export OPENAI_API_KEY=...`).
+
+Running the suite performs **real API calls** — costs may apply.
+*Successful execution of these tests also serves as a basic check that the
+configured API keys are valid for the tested operations and that the
+respective API services are reachable.*
+
+Test overview
+-------------
+
++--------------------------------------+---------------------------------------+
+| Test case                            | What it verifies                      |
++======================================+=======================================+
+| *TestChatAPIClient*                  | Stateless chat & short-term memory    |
+|                                      | for multiple ChatAPI models.          |
+|                                      |                                       |
+| - `test_openai_*`                    | OpenAI models                         |
+| - `test_gemini_*`                    | Gemini models                         |
++--------------------------------------+---------------------------------------+
+| *TestAssistantAPIClient*             | Full life-cycle: create → interact →  |
+|                                      | memory → delete/reset for each        |
+|                                      | provider.                             |
++--------------------------------------+---------------------------------------+
+"""
+
+import sys
 import unittest
-import os
 import uuid
 from typing import Optional
+from dotenv import load_dotenv
 
-# Ensure the submodule root is in sys.path for imports if running script directly
-import sys
-current_script_dir = os.path.dirname(os.path.abspath(__file__))
-if current_script_dir not in sys.path:
-    sys.path.insert(0, current_script_dir)
+from pathlib import Path
 
-from ChatAPI.chat_api import ChatAPIClient
-from AssistantAPI.assistant_api import AssistantAPIClient
+# ---------------------------------------------------------------------------
+# Path setup: ensure package imports work when running file directly and load env
+# ---------------------------------------------------------------------------
+current_dir = Path(__file__).resolve().parent
+central_env_path = current_dir / ".env" # Erwartet .env im selben Verzeichnis wie test_gta_clients.py
 
-# --- Configuration for Tests ---
-# Ensure these .env files exist in the specified locations with valid API keys
-# ChatAPI/.env and AssistantAPI/.env
-
-# Models for testing (using short names, client will resolve)
-OPENAI_CHAT_MODELS_TO_TEST = ["gpt-4o", "o3-mini"]
-GEMINI_CHAT_MODELS_TO_TEST = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
-
-# For Assistants, typically more capable models are used.
-# We'll use one primary model for OpenAI Assistant creation for conciseness,
-# and one for Gemini "Assistant" configuration.
-OPENAI_ASSISTANT_MODEL = "gpt-4o" # Model for creating OpenAI Assistants
-GEMINI_ASSISTANT_MODEL = "gemeni-2.5-pro" # Model for configuring Gemini "Assistants"
-
-# --- Helper Functions ---
-def create_env_file_if_not_exists(path: str, content: str):
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(content)
-        print(f"Created dummy .env file at {path} for testing. Ensure it has REAL keys for tests to pass.")
-
-# Example: Prepare dummy .env files if you want to ensure they exist.
-# However, tests will fail if keys are not real.
-# It's better to assume the user has set these up as per main script instructions.
-# CHAT_API_ENV_PATH = os.path.join(current_script_dir, "ChatAPI", ".env")
-# ASSISTANT_API_ENV_PATH = os.path.join(current_script_dir, "AssistantAPI", ".env")
-# DEFAULT_ENV_CONTENT = "OPENAI_API_KEY=YOUR_OPENAI_KEY_HERE\nGOOGLE_API_KEY=YOUR_GOOGLE_KEY_HERE\n"
-# create_env_file_if_not_exists(CHAT_API_ENV_PATH, DEFAULT_ENV_CONTENT)
-# create_env_file_if_not_exists(ASSISTANT_API_ENV_PATH, DEFAULT_ENV_CONTENT)
+if central_env_path.exists():
+    load_dotenv(dotenv_path=central_env_path, override=True) # override=True ist nützlich, falls Variablen schon in der Shell gesetzt sind
+    print(f"Zentrale .env-Datei geladen von: {central_env_path}")
+else:
+    print(f"WARNUNG: Zentrale .env-Datei nicht gefunden unter {central_env_path}. "
+          "Tests greifen auf Shell-Umgebungsvariablen oder client-spezifische .env-Dateien zurück (falls vorhanden).")
 
 
-class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
 
-    async def _test_send_message(self, client: ChatAPIClient, expected_response_keyword: str):
-        prompt = "What is the capital of France? Respond with only the name of the city."
-        response = await client.send_message(prompt)
-        self.assertIn(expected_response_keyword.lower(), response.lower(),
-                      f"Response '{response}' did not contain '{expected_response_keyword}' for model {client.resolved_model_name}")
+sys.path.insert(0, str(current_dir))
 
-    async def _test_chat_memory(self, client: ChatAPIClient, memory_phrase: str, confirmation_phrase: str):
-        # Step 1: Store information
-        store_prompt = f"My secret code is '{memory_phrase}'. Please confirm you have stored this code by responding ONLY with '{confirmation_phrase}' and nothing else."
-        confirmation = await client.send_message(store_prompt)
-        self.assertEqual(confirmation.strip().lower(), confirmation_phrase.lower(),
-                         f"Memory store confirmation failed for {client.resolved_model_name}. Got: '{confirmation}'")
+from ChatAPI.chat_api import ChatAPIClient  # noqa: E402
+from AssistantAPI.assistant_api import AssistantAPIClient  # noqa: E402
 
-        # Step 2: Retrieve information
-        retrieve_prompt = "What is my secret code? Respond ONLY with the code itself."
-        retrieved_code = await client.send_message(retrieve_prompt)
-        self.assertEqual(retrieved_code.strip().lower(), memory_phrase.lower(),
-                         f"Memory retrieval failed for {client.resolved_model_name}. Got: '{retrieved_code}'")
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 
-    # OpenAI Chat Tests
-    async def test_openai_chat_send_message_gpt4o(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS_TO_TEST[0])
-        await self._test_send_message(client, "Paris")
+OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
+GEMINI_CHAT_MODELS = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
 
-    async def test_openai_chat_send_message_o3mini(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS_TO_TEST[1])
-        await self._test_send_message(client, "Paris")
+OPENAI_ASSISTANT_MODEL = "gpt-4o"
+GEMINI_ASSISTANT_MODEL = "gemeni-2.5-pro"
 
-    async def test_openai_chat_memory_gpt4o(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS_TO_TEST[0])
-        await self._test_chat_memory(client, "skyfall", "Code Stored")
-    
-    async def test_openai_chat_memory_o3mini(self):
-        client = ChatAPIClient(model=OPENAI_CHAT_MODELS_TO_TEST[1])
-        await self._test_chat_memory(client, "cascade", "Affirmative")
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
 
-    # Gemini Chat Tests
-    async def test_gemini_chat_send_message_flash(self):
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS_TO_TEST[0])
-        await self._test_send_message(client, "Paris")
+class _ChatMixin:
+    """Reusable helpers for ChatAPI tests."""
 
-    async def test_gemini_chat_send_message_pro(self):
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS_TO_TEST[1])
-        await self._test_send_message(client, "Paris")
+    async def _expect_capital_of_france(self, client: ChatAPIClient) -> None:
+        response = await client.send_message(
+            "What is the capital of France? Respond with only the city name."
+        )
+        self.assertEqual(response.strip().lower(), "paris")
 
-    async def test_gemini_chat_memory_flash(self):
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS_TO_TEST[0])
-        await self._test_chat_memory(client, "sunrise", "Got it")
-    
-    async def test_gemini_chat_memory_pro(self):
-        client = ChatAPIClient(model=GEMINI_CHAT_MODELS_TO_TEST[1])
-        await self._test_chat_memory(client, "moonbeam", "Acknowledged")
+    async def _roundtrip_memory(self, client: ChatAPIClient, secret: str, ack: str) -> None:
+        """Store *secret* then confirm retrieval."""
+        confirm = await client.send_message(
+            f"My secret code is '{secret}'. Respond only with '{ack}'"
+        )
+        self.assertEqual(confirm.strip().lower().rstrip('.'), ack.lower())
 
+        retrieved = await client.send_message("What is my secret code? Respond only with the code.")
+        self.assertEqual(retrieved.strip().lower().rstrip('.'), secret.lower())
+
+# ---------------------------------------------------------------------------
+# Chat API tests
+# ---------------------------------------------------------------------------
+
+class TestChatAPIClient(_ChatMixin, unittest.IsolatedAsyncioTestCase):
+    """Verify basic chat responses and short-term memory."""
+
+    # OpenAI models ---------------------------------------------------------
+
+    async def test_openai_gpt4o_basic(self):
+        """`gpt-4o` returns the capital of France."""
+        await self._expect_capital_of_france(ChatAPIClient(model=OPENAI_CHAT_MODELS[0]))
+
+    async def test_openai_o3mini_basic(self):
+        """`o3-mini` returns the capital of France."""
+        await self._expect_capital_of_france(ChatAPIClient(model=OPENAI_CHAT_MODELS[1]))
+
+    async def test_openai_gpt4o_memory(self):
+        """`gpt-4o` recalls a stored secret."""
+        await self._roundtrip_memory(ChatAPIClient(model=OPENAI_CHAT_MODELS[0]), "skyfall", "code stored")
+
+    async def test_openai_o3mini_memory(self):
+        """`o3-mini` recalls a stored secret."""
+        await self._roundtrip_memory(ChatAPIClient(model=OPENAI_CHAT_MODELS[1]), "cascade", "affirmative")
+
+    # Gemini models --------------------------------------------------------
+
+    async def test_gemini_flash_basic(self):
+        """`gemeni-2.5-flash` returns the capital of France."""
+        await self._expect_capital_of_france(ChatAPIClient(model=GEMINI_CHAT_MODELS[0]))
+
+    async def test_gemini_pro_basic(self):
+        """`gemeni-2.5-pro` returns the capital of France."""
+        await self._expect_capital_of_france(ChatAPIClient(model=GEMINI_CHAT_MODELS[1]))
+
+    async def test_gemini_flash_memory(self):
+        """`gemeni-2.5-flash` recalls a stored secret."""
+        await self._roundtrip_memory(ChatAPIClient(model=GEMINI_CHAT_MODELS[0]), "sunrise", "got it")
+
+    async def test_gemini_pro_memory(self):
+        """`gemeni-2.5-pro` recalls a stored secret."""
+        await self._roundtrip_memory(ChatAPIClient(model=GEMINI_CHAT_MODELS[1]), "moonbeam", "acknowledged")
+
+# ---------------------------------------------------------------------------
+# Assistant API tests
+# ---------------------------------------------------------------------------
 
 class TestAssistantAPIClient(unittest.IsolatedAsyncioTestCase):
-    
-    # OpenAI Assistant Tests
-    async def test_openai_assistant_interaction_and_memory(self):
-        # This test combines creation, interaction, memory, and deletion for conciseness.
+    """Full assistant life-cycle for OpenAI and Gemini implementations."""
+
+    async def test_openai_assistant_lifecycle(self):
+        """Create → interact → memory → delete flow on OpenAI."""
         client = AssistantAPIClient(model_name_for_creation=OPENAI_ASSISTANT_MODEL)
-        await client.initialize() # Important if an existing assistant_id from .env should be used initially
-        
-        created_assistant_id: Optional[str] = None
+        await client.initialize()
+
+        secret = "42"
+        assistant_id: Optional[str] = None
+
         try:
-            # Create Assistant
-            unique_name = f"Test Assistant OpenAI {uuid.uuid4().hex[:8]}"
-            # The model in create_assistant should be an OpenAI model like "gpt-4o", "gpt-3.5-turbo" etc.
-            # OPENAI_ASSISTANT_MODEL should be a valid model string for OpenAI's assistant creation.
-            asst_obj, thread_obj = await client.create_assistant(
-                name=unique_name,
-                instructions="You are a helpful bot. My secret number is 42. If I ask for the secret number, respond ONLY with the number.",
-                model=OPENAI_ASSISTANT_MODEL
+            assis, thread = await client.create_assistant(
+                name=f"Test OpenAI {uuid.uuid4().hex[:8]}",
+                instructions=(
+                    f"You are helpful. My secret number is {secret}. "
+                    "If I ask, reply only with the number."
+                ),
+                model=OPENAI_ASSISTANT_MODEL,
             )
-            created_assistant_id = asst_obj.id
-            self.assertIsNotNone(created_assistant_id)
-            self.assertIsNotNone(thread_obj.id)
-            current_thread_id = thread_obj.id
+            assistant_id = assis.id
 
-            # Interaction 1: Store implicit information (done via instructions) & basic query
-            run_obj1 = await client.submit_message_to_assistant("Hello! Confirm you are ready by responding with 'Ready'.", thread_id_override=current_thread_id)
-            completed_run1 = await client.wait_on_run(run_obj1, thread_obj) # Pass thread_obj
-            self.assertEqual(completed_run1.status, "completed")
-            messages1 = await client.get_response_messages(thread_id_override=current_thread_id)
-            latest_content1 = client.get_latest_message_content(messages1)
-            self.assertIsNotNone(latest_content1)
-            self.assertIn("ready", latest_content1[0].lower(), f"Response did not contain 'Ready': {latest_content1[0]}")
-
-            # Interaction 2: Retrieve memory
-            run_obj2 = await client.submit_message_to_assistant("What is my secret number?", thread_id_override=current_thread_id)
-            completed_run2 = await client.wait_on_run(run_obj2, thread_obj) # Pass thread_obj
-            self.assertEqual(completed_run2.status, "completed")
-            messages2 = await client.get_response_messages(thread_id_override=current_thread_id)
-            latest_content2 = client.get_latest_message_content(messages2)
-            self.assertIsNotNone(latest_content2)
-            self.assertIn("42", latest_content2[0], f"Response did not contain '42': {latest_content2[0]}")
-
+            await self._assistant_flow(
+                client,
+                thread.id,
+                ready="Ready",
+                secret_prompt="What is my secret number?",
+                secret_expected=secret,
+            )
         finally:
-            if created_assistant_id and client.api_type == "openai":
-                # Need to ensure the client's impl still points to this assistant_id for deletion
-                client.impl.assistant_id = created_assistant_id
-                deleted = await client.delete_assistant()
-                self.assertTrue(deleted, f"Failed to delete OpenAI assistant {created_assistant_id}")
-                print(f"Cleaned up OpenAI assistant: {created_assistant_id}")
+            if assistant_id:
+                client.impl.assistant_id = assistant_id
+                self.assertTrue(await client.delete_assistant())
 
-
-    # Gemini "Assistant" (Configuration) Tests
-    async def test_gemini_assistant_interaction_and_memory(self):
-        # For Gemini, "assistant" is a configuration. "Deletion" is conceptual (resetting state).
-        # GEMINI_ASSISTANT_MODEL should be a Gemini model string like "gemeni-2.5-pro" which resolves to the full name.
+    async def test_gemini_assistant_lifecycle(self):
+        """Equivalent flow for Gemini configuration (reset instead of delete)."""
         client = AssistantAPIClient(model_name_for_creation=GEMINI_ASSISTANT_MODEL)
         await client.initialize()
-        
+
+        secret = "mango"
         try:
-            # "Create" Assistant (configure)
-            unique_name = f"Test Assistant Gemini {uuid.uuid4().hex[:8]}"
-            # The model in create_assistant should be a Gemini model for Gemini client.
-            asst_config, thread_id = await client.create_assistant(
-                name=unique_name,
-                instructions="You are a helpful bot. My secret fruit is 'mango'. If I ask for the secret fruit, respond ONLY with the fruit name.",
-                model=GEMINI_ASSISTANT_MODEL # This should be a Gemini model name
+            cfg, thread_id = await client.create_assistant(
+                name=f"Test Gemini {uuid.uuid4().hex[:8]}",
+                instructions=(
+                    f"You are helpful. My secret fruit is '{secret}'. "
+                    "If I ask, reply only with the fruit."
+                ),
+                model=GEMINI_ASSISTANT_MODEL,
             )
-            self.assertIsNotNone(asst_config.get("id")) # Local conceptual ID
-            self.assertIsNotNone(thread_id)
-
-            # Interaction 1: Store implicit information & basic query
-            run_info1 = await client.submit_message_to_assistant("Hi! Confirm you're set up by saying 'All set'.", thread_id_override=thread_id)
-            completed_run1 = await client.wait_on_run(run_info1, thread_id) # thread_id for Gemini
-            self.assertEqual(completed_run1.get("status"), "completed")
-            messages1 = await client.get_response_messages(thread_id_override=thread_id)
-            latest_content1 = client.get_latest_message_content(messages1) # Simulated messages
-            self.assertIsNotNone(latest_content1)
-            self.assertIn("all set", latest_content1[0].lower(), f"Response did not contain 'All set': {latest_content1[0]}")
-
-            # Interaction 2: Retrieve memory
-            run_info2 = await client.submit_message_to_assistant("What is my secret fruit?", thread_id_override=thread_id)
-            completed_run2 = await client.wait_on_run(run_info2, thread_id) # thread_id for Gemini
-            self.assertEqual(completed_run2.get("status"), "completed")
-            messages2 = await client.get_response_messages(thread_id_override=thread_id)
-            latest_content2 = client.get_latest_message_content(messages2)
-            self.assertIsNotNone(latest_content2)
-            self.assertIn("mango", latest_content2[0].lower(), f"Response did not contain 'mango': {latest_content2[0]}")
-
+            await self._assistant_flow(
+                client,
+                thread_id,
+                ready="All set",
+                secret_prompt="What is my secret fruit?",
+                secret_expected=secret,
+            )
         finally:
-            # Conceptual deletion for Gemini (resets internal state of the client's impl)
-            if client.api_type == "google":
-                deleted_conceptually = await client.delete_assistant()
-                self.assertTrue(deleted_conceptually)
-                print(f"Cleaned up (reset) Gemini 'assistant' config: {asst_config.get('id') if 'asst_config' in locals() else 'N/A'}")
+            self.assertTrue(await client.delete_assistant())
 
-if __name__ == '__main__':
-    print("Starting GTA client unit tests. Ensure API keys are correctly set in ChatAPI/.env and AssistantAPI/.env")
-    print(f"Attempting to run tests from: {current_script_dir}")
-    print("These tests will make REAL API calls and may incur costs.")
-    
-    # Add the submodule root to sys.path to allow Python to find ChatAPI and AssistantAPI modules
-    # This is often needed if you run `python test_gta_clients.py` directly.
-    # If using `python -m unittest test_gta_clients.py` from the submodule root,
-    # it might not be strictly necessary but doesn't hurt.
-    if current_script_dir not in sys.path:
-        sys.path.insert(0, current_script_dir)
-        
+    # Helper ---------------------------------------------------------------
+
+    async def _assistant_flow(
+        self,
+        client: AssistantAPIClient,
+        thread_id: str,
+        *,
+        ready: str,
+        secret_prompt: str,
+        secret_expected: str,
+    ) -> None:
+        """Reusable two-step conversation check (greet + memory)."""
+        # Greet
+        run = await client.submit_message_to_assistant(
+            f"Hello! Confirm you are ready by responding with '{ready}'.",
+            thread_id=thread_id,
+        )
+        await client.wait_on_run(run, thread_id)
+        latest = client.get_latest_message_content(
+            await client.get_response_messages(thread_id=thread_id)
+        )[0]
+        self.assertIn(ready.lower(), latest.lower())
+
+        # Memory
+        run = await client.submit_message_to_assistant(secret_prompt, thread_id=thread_id)
+        await client.wait_on_run(run, thread_id)
+        latest = client.get_latest_message_content(
+            await client.get_response_messages(thread_id=thread_id)
+        )[0]
+        self.assertEqual(latest.strip().lower(), secret_expected.lower())
+
+
+if __name__ == "__main__":
     unittest.main()

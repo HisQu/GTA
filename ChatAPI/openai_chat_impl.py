@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import asyncio
@@ -29,7 +29,7 @@ class OpenAIChatImplementation:
     # Messaging ---------------------------------------------------------
     # ------------------------------------------------------------------
     def _now(self) -> str:  # Minor helper for ISO timestamps
-        return datetime.utcnow().isoformat()
+        return datetime.now(timezone.utc).isoformat()
 
     def _record(self, role: str, content: str) -> None:
         self.history.append({"role": role, "content": content, "timestamp": self._now()})
