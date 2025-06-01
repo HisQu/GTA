@@ -1,6 +1,14 @@
+import os
+import sys
+FILE_PATH = os.path.abspath(__file__)
+FILE_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(FILE_DIR)
+
+sys.path.append(ROOT_DIR)
+
 import asyncio
 import logging
-import os
+
 from datetime import datetime
 from typing import Any, Optional, Union
 
