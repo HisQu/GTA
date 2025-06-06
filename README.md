@@ -49,7 +49,7 @@ GTA ist primär dafür gedacht, als Git-Submodul in übergeordnete Projekte inte
 4.  Konfigurieren Sie die `.env`-Dateien wie im Abschnitt "Konfiguration" beschrieben.
 
 ## Skriptübersicht
-Die Kernfunktionalität wird über zwei Haupt-API-Clients bereitgestellt, die sich in den Verzeichnissen `ChatAPI/` und `AssistantAPI/` befinden. Die Initialisierung dieser Clients mit spezifischen Modellnamen (z. B. "gpt-4o", "gemeni-1.5-pro") bestimmt, ob OpenAI- oder Google Gemini-Backends verwendet werden.
+Die Kernfunktionalität wird über zwei Haupt-API-Clients bereitgestellt, die sich in den Verzeichnissen `ChatAPI/` und `AssistantAPI/` befinden. Die Initialisierung dieser Clients mit spezifischen Modellnamen (z. B. "gpt-4o", "gemini-1.5-pro") bestimmt, ob OpenAI- oder Google Gemini-Backends verwendet werden.
 
 -   **`ChatAPI/chat_api.py`**: Für direkte Chat-Interaktionen.
 -   **`AssistantAPI/assistant_api.py`**: Für komplexere, assistentenähnliche Interaktionen (OpenAI Assistants oder simulierte Gemini "Assistants").
@@ -58,7 +58,7 @@ Beispielaufrufe (aus dem GTA-Stammverzeichnis, nachdem die Clients in einem übe
 ```python
 # Beispiel: Verwendung des ChatAPIClient
 from ChatAPI.chat_api import ChatAPIClient
-# client = ChatAPIClient(model="gpt-4o") # oder "gemeni-1.5-pro"
+# client = ChatAPIClient(model="gpt-4o") # oder "gemini-1.5-pro"
 
 # Beispiel: Verwendung des AssistantAPIClient
 from AssistantAPI.assistant_api import AssistantAPIClient
@@ -118,8 +118,8 @@ Die folgenden Modelle werden derzeit unterstützt und können bei der Client-Ini
 
 ### Google Gemini
 **Kurznamen (Beispiele) & zugehörige vollständige Modellnamen (API-Format):**
--   `gemeni-2.5-flash` -> `models/gemini-2.5-flash-preview-05-20`
--   `gemeni-2.5-pro` -> `models/gemini-2.5-pro-preview-05-06`
+-   `gemini-2.5-flash` -> `models/gemini-2.5-flash-preview-05-20`
+-   `gemini-2.5-pro` -> `models/gemini-2.5-pro-preview-05-06`
 
 **Vollständige Modellnamen direkt verwendbar (Kurzform ohne `models/` Präfix wird auch aufgelöst):**
 -   `gemini-2.5-flash-preview-05-20` (wird zu `models/gemini-2.5-flash-preview-05-20`)

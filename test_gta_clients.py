@@ -57,10 +57,10 @@ from AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientF
 
 # Configuration for tests
 OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
-GEMINI_CHAT_MODELS = ["gemeni-2.5-flash"]#, "gemeni-2.5-pro"]
+GEMINI_CHAT_MODELS = ["gemini-2.5-flash"]#, "gemini-2.5-pro"]
 
 OPENAI_ASSISTANT_MODELS = ["gpt-4o", "o3-mini"]
-GEMINI_ASSISTANT_MODELS = ["gemeni-2.5-flash", "gemeni-2.5-pro"]
+GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"]
 
 class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     # Helper method directly in the class

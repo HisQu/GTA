@@ -354,8 +354,8 @@ async def _demo():
         if not os.getenv(GOOGLE_API_KEY_ENV):
             print(f"{GOOGLE_API_KEY_ENV} not set. Skipping Gemini demo.")
         else:
-            # Use "gemeni-2.5-pro" to test fallback, or "gemeni-2.5-flash" for direct flash
-            gemini_client = AssistantAPIClient(model_name_for_creation="gemeni-2.5-pro") # Test Pro, expects fallback
+            # Use "gemini-2.5-pro" to test fallback, or "gemini-2.5-flash" for direct flash
+            gemini_client = AssistantAPIClient(model_name_for_creation="gemini-2.5-pro") # Test Pro, expects fallback
             await gemini_client.init_assistant(name="Gemini Demo Assistant", instructions="You are a poetic and brief assistant.")
             
             await gemini_client.start_run(user_message="Hello, Gemini! Write a short poem about code.")

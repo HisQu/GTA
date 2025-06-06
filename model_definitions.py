@@ -26,8 +26,8 @@ _SHORT_TO_FULL_OPENAI: dict[str, str] = {
 }
 
 _SHORT_TO_FULL_GEMINI: dict[str, str] = {
-    "gemeni-2.5-flash": "models/gemini-2.5-flash-preview-05-20", # Note: 'gemeni' as of script date
-    "gemeni-2.5-pro": "models/gemini-2.5-pro-preview-05-06",   # Note: 'gemeni' as of script date
+    "gemini-2.5-flash": "models/gemini-2.5-flash-preview-05-20", # Note: 'gemini' as of script date
+    "gemini-2.5-pro": "models/gemini-2.5-pro-preview-05-06",   # Note: 'gemini' as of script date
     "gemini-2.5": "models/gemini-2.5-flash-preview-05-20",   # Note: 'cheap' 'gemini' as of script date
 }
 
@@ -39,7 +39,7 @@ def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", 
     Resolves a model name (short or full) to its full API-specific name and determines the API type.
 
     Args:
-        model_name_or_short (str): The model name (e.g., "gpt-4o", "gemeni-2.5-pro", "gpt-4o-2024-08-06").
+        model_name_or_short (str): The model name (e.g., "gpt-4o", "gemini-2.5-pro", "gpt-4o-2024-08-06").
 
     Returns:
         tuple[str, Literal["openai", "google"]]: The full model name for the API and the API type.
