@@ -1,153 +1,103 @@
 import asyncio
-from openai import AsyncOpenAI, RateLimitError
-import backoff
-import os
 import json
-from dotenv import load_dotenv
 import logging
-from datetime import datetime
+import os
+from datetime import datetime, timezone
+from typing import Any, Optional
 
+from dotenv import load_dotenv
+
+from model_definitions import (
+    resolve_model_api,
+    OPENAI_API_KEY_ENV,
+    GOOGLE_API_KEY_ENV,
+)
+from ChatAPI.openai_chat_impl import OpenAIChatImplementation
+from ChatAPI.gemini_chat_impl import GeminiChatImplementation
+
+# ---------------------------------------------------------------------------
+# Logging -------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+logging.basicConfig(
+    filename=os.path.join(
+        LOG_DIR, datetime.now(timezone.utc).strftime("chat_api_%Y%m%dT%H%M%SZ.log")
+    ),
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+)
 logger = logging.getLogger(__name__)
-logging.basicConfig(filename=datetime.now().strftime("logs/chat_api_%H_%M_%S_%d_%m_%Y.log"), encoding='utf-8',
-                    level=logging.DEBUG)
 
-def show_json(data):
-    print(json.loads(data.model_dump_json()))
-
-
+# ---------------------------------------------------------------------------
+# Client --------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 class ChatAPIClient:
-    def __init__(self, prompt="", model="gpt-4o"):
-        logger.info("Initializing APIClient")
-        env_path = os.path.join(os.path.dirname(__file__), '.env')
-        if not load_dotenv(env_path):
-            logger.warning("Failed to load .env file")
+    """High-level chat wrapper choosing OpenAI or Gemini behind the scenes."""
 
-        self.api_key = os.getenv('OPENAI_API_KEY')
-        if not self.api_key:
-            logger.error("OPENAI_API_KEY not found. Please check your .env file.")
-            raise ValueError("OPENAI_API_KEY is missing or not loaded properly.")
-
-        self.client = AsyncOpenAI(api_key=self.api_key)
-        self.model = model
-        self.conversation_history = []
+    def __init__(self, model: str, prompt: str = "") -> None:
+        load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+        self.model_name, self.api_type = resolve_model_api(model)
         self.prompt = prompt
 
-    @backoff.on_exception(backoff.expo, RateLimitError)
-    async def send_message(self, message):
-        """
-        Sends a message to the model and updates conversation history.
-        """
-        try:
-            self.conversation_history.append({"role": "user", "content": message})
-
-            # Call chat completions endpoint
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": self.prompt},
-                    {
-                        "role": "user",
-                        "content": message,
-                    },
-                ]
+        if self.api_type == "openai":
+            key = os.getenv(OPENAI_API_KEY_ENV)
+            if not key:
+                raise EnvironmentError(f"{OPENAI_API_KEY_ENV} not set")
+            self.impl: OpenAIChatImplementation | GeminiChatImplementation = OpenAIChatImplementation(
+                api_key=key, model_name=self.model_name, prompt=prompt
+            )
+        else:
+            key = os.getenv(GOOGLE_API_KEY_ENV)
+            if not key:
+                raise EnvironmentError(f"{GOOGLE_API_KEY_ENV} not set")
+            self.impl = GeminiChatImplementation(
+                api_key=key, model_name=self.model_name, prompt=prompt
             )
 
-            gpt_message = response.choices[0].message.content
-            self.conversation_history.append({"role": "chat-gpt", "content": gpt_message})
+    # ------------------------------------------------------------------
+    # Messaging ---------------------------------------------------------
+    # ------------------------------------------------------------------
+    async def send_message(self, text: str) -> str:
+        """Send *text* using the configured backend."""
+        return await self.impl.send_message(text)
 
-            return gpt_message
-        except Exception as e:
-            logger.error(f"Error sending message: {e}")
-            raise e
+    async def send_payload(self, system_prompt: str, user_message: str) -> str:
+        return await self.impl.send_payload(system_prompt, user_message)
 
-    @backoff.on_exception(backoff.expo, RateLimitError)
-    async def send_payload(self, system_prompt, user_message):
-        """
-        Sends a custom payload with system and user messages.
-        """
-        try:
-            self.conversation_history.append({"role": "system", "content": system_prompt})
-            self.conversation_history.append({"role": "user", "content": user_message})
+    # ------------------------------------------------------------------
+    # History -----------------------------------------------------------
+    # ------------------------------------------------------------------
+    def get_conversation_history(self) -> list[dict[str, Any]]:
+        return self.impl.get_conversation_history()
 
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ]
-            )
+    def pretty_print_conversation(self) -> None:
+        self.impl.pretty_print_conversation()
 
-            gpt_message = response.choices[0].message.content
-            self.conversation_history.append({"role": "chat-gpt", "content": gpt_message})
+    # ------------------------------------------------------------------
+    # Persistence -------------------------------------------------------
+    # ------------------------------------------------------------------
+    def _default_path(self) -> str:
+        base = os.path.join(os.path.dirname(__file__), "conversations", "chat")
+        os.makedirs(base, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return os.path.join(base, f"conversation_{ts}.json")
 
-            return gpt_message
-        except Exception as e:
-            logger.error(f"Error sending payload: {e}")
-            raise e
-
-    def get_conversation_history(self):
-        """
-        Returns the full conversation history as a list of messages.
-        """
-        return self.conversation_history
-
-    def save_conversation_to_file(self, filepath=None):
-        """
-        Saves the conversation history to a JSON file.
-        """
-        if filepath is None:
-            filepath = datetime.now().strftime("conversations/chat/conversation_%H_%M_%S_%d_%m_%Y.json")
-        try:
-            with open(filepath, "w") as f:
-                json.dump(self.conversation_history, f, indent=4)
-            logger.info(f"Conversation saved to {filepath}")
-        except Exception as e:
-            logger.error(f"Error saving conversation to file: {e}")
-            raise e
-
-    def pretty_print_conversation(self):
-        """
-        Prints the conversation history in a readable format.
-        """
-        for msg in self.conversation_history:
-            role = "You" if msg["role"] == "user" else "Assistant"
-            print(f"{role}: {msg['content']}")
+    def save_conversation_to_file(self, path: Optional[str] = None) -> None:
+        path = path or self._default_path()
+        self.impl.save_conversation_to_file(path)
+        logger.info("Conversation saved to %s", path)
 
 
-
-
-
-########################################################################################################################
-def print_log_file_to_console(log_dir):
-    try:
-        # Find the most recent log file in the directory
-        log_files = [f for f in os.listdir(log_dir) if f.startswith("api_client") and f.endswith(".log")]
-        if not log_files:
-            print("No log files found.")
-            return
-
-        latest_log_file = max(log_files, key=lambda x: os.path.getmtime(os.path.join(log_dir, x)))
-        log_path = os.path.join(log_dir, latest_log_file)
-
-        with open(log_path, 'r', encoding='utf-8') as log_file:
-            print(f"\n--- Contents of {latest_log_file} ---\n")
-            print(log_file.read())
-    except Exception as e:
-        print(f"Error reading log file: {e}")
-
-
-async def main():
-    client = ChatAPIClient(model="gpt-4", prompt="The following is a conversation with an AI assistant. The assistant is helpful, creative, clever, and very friendly.")
-
-    response = await client.send_message("Who is the current president of the United States?")
-    print("Assistant:", response)
-
-    response = await client.send_message("Tell me a joke about a falcon and a bear.")
-    print("Assistant:", response)
-
+# ---------------------------------------------------------------------------
+# Demo ----------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+async def _demo() -> None:
+    client = ChatAPIClient("gpt-4o", prompt="You are concise.")
+    print(await client.send_message("Who invented Python?"))
     client.pretty_print_conversation()
-
     client.save_conversation_to_file()
 
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(_demo())
