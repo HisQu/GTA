@@ -7,13 +7,13 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
-from model_definitions import (
+from gta.model_definitions import (
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
 )
-from ChatAPI.openai_chat_impl import OpenAIChatImplementation
-from ChatAPI.gemini_chat_impl import GeminiChatImplementation
+from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
+from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
 
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------

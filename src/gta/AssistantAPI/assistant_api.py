@@ -14,13 +14,14 @@ from typing import Any, Optional, Union
 
 import dotenv
 
-from model_definitions import (
+from gta.model_definitions import (
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
 )
-from AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
-from AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
+
+from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
+from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
 
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------

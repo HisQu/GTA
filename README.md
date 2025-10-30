@@ -42,9 +42,9 @@ GTA ist primär dafür gedacht, als Git-Submodul in übergeordnete Projekte inte
     python -m venv .venv
     source .venv/bin/activate  # Unter Windows: .venv\Scripts\activate
     ```
-3.  Installieren Sie die Abhängigkeiten:
+3.  Installieren Sie das Paket im editable Modus:
     ```bash
-    pip install -r requirements.txt
+    pip install -e .
     ```
 4.  Konfigurieren Sie die `.env`-Dateien wie im Abschnitt "Konfiguration" beschrieben.
 

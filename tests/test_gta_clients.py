@@ -52,8 +52,8 @@ if not loaded_env:
     
 sys.path.insert(0, str(project_root))
 
-from ChatAPI.chat_api import ChatAPIClient  # noqa: E402
-from AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientFacade # Renamed to avoid clash with test class  # noqa: E402
+from gta.ChatAPI.chat_api import ChatAPIClient  # noqa: E402
+from gta.AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientFacade # Renamed to avoid clash with test class  # noqa: E402
 
 # Configuration for tests
 OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
