@@ -11,5 +11,4 @@ temp/
 conversations/
 logs/
 .venv
-
-
+*.egg-info/
