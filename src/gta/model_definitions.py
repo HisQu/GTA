@@ -12,8 +12,8 @@ _OPENAI_MODELS_FULL: dict[str, str] = {
 }
 
 _GEMINI_MODELS_FULL: dict[str, str] = {
-    "gemini-2.5-flash-preview-05-20": "models/gemini-2.5-flash-preview-05-20",
-    "gemini-2.5-pro-preview-05-06": "models/gemini-2.5-pro-preview-05-06",
+    "gemini-2.5-flash": "models/gemini-2.5-flash",
+    "gemini-2.5-pro": "models/gemini-2.5-pro",
 }
 
 # Mappings from short names to full names
@@ -26,9 +26,8 @@ _SHORT_TO_FULL_OPENAI: dict[str, str] = {
 }
 
 _SHORT_TO_FULL_GEMINI: dict[str, str] = {
-    "gemini-2.5-flash": "models/gemini-2.5-flash-preview-05-20", # Note: 'gemini' as of script date
-    "gemini-2.5-pro": "models/gemini-2.5-pro-preview-05-06",   # Note: 'gemini' as of script date
-    "gemini-2.5": "models/gemini-2.5-flash-preview-05-20",   # Note: 'cheap' 'gemini' as of script date
+    "gemini-2.5-flash": "models/gemini-2.5-flash", # Note: 'gemini' as of script date
+    "gemini-2.5-pro": "models/gemini-2.5-pro",   # Note: 'gemini' as of script date
 }
 
 SUPPORTED_OPENAI_MODELS: list[str] = list(_OPENAI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_OPENAI.keys())
