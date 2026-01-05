@@ -56,11 +56,16 @@ from gta.ChatAPI.chat_api import ChatAPIClient  # noqa: E402
 from gta.AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPIClientFacade # Renamed to avoid clash with test class  # noqa: E402
 
 # Configuration for tests
-OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini"]
-GEMINI_CHAT_MODELS = ["gemini-2.5-flash"]#, "gemini-2.5-pro"]
+OPENAI_CHAT_MODELS = ["gpt-4o", "o3-mini", "gpt-5-mini", "gpt-5-nano"]
+GEMINI_CHAT_MODELS = ["gemini-2.5-flash"]#, "gemini-2.5-pro"] not included because of api limits
 
 OPENAI_ASSISTANT_MODELS = ["gpt-4o", "o3-mini"]
-GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"]
+GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash"]#, "gemini-2.5-pro"]
+
+# "o3-mini": "o3-mini",
+#     "gpt-4o": "gpt-4o",
+#     "gpt-5-mini": "gpt-5-mini",
+#     "gpt-5-nano": "gpt-5-nano"
 
 class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     # Helper method directly in the class

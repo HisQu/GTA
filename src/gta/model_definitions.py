@@ -5,10 +5,10 @@ GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
 
 # Full model names (as expected by APIs, Gemini names prefixed with 'models/')
 _OPENAI_MODELS_FULL: dict[str, str] = {
-    "o3-mini-2025-01-31": "o3-mini-2025-01-31",
-    "gpt-4o-2024-08-06": "gpt-4o-2024-08-06",
-    "gpt-4.1-2025-04-14": "gpt-4.1-2025-04-14",
-    "4.1-nano-latest": "4.1-nano-latest", # Assuming this is a valid OpenAI model name
+    "o3-mini": "o3-mini",
+    "gpt-4o": "gpt-4o",
+    "gpt-5-mini": "gpt-5-mini",
+    "gpt-5-nano": "gpt-5-nano", # Assuming this is a valid OpenAI model name
 }
 
 _GEMINI_MODELS_FULL: dict[str, str] = {
@@ -18,11 +18,10 @@ _GEMINI_MODELS_FULL: dict[str, str] = {
 
 # Mappings from short names to full names
 _SHORT_TO_FULL_OPENAI: dict[str, str] = {
-    "o3-mini": "o3-mini-2025-01-31",
-    "o3-mini-latest": "o3-mini-2025-01-31",
-    "gpt-4o": "gpt-4o-2024-08-06",
-    "gpt-4.1": "gpt-4.1-2025-04-14",
-    "4.1-nano": "4.1-nano-latest",
+    "o3-mini": "o3-mini",
+    "gpt-4o": "gpt-4o",
+    "gpt-5-mini": "gpt-5-mini",
+    "gpt-5-nano": "gpt-5-nano"
 }
 
 _SHORT_TO_FULL_GEMINI: dict[str, str] = {
