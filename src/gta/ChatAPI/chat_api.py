@@ -18,15 +18,6 @@ from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
-os.makedirs(LOG_DIR, exist_ok=True)
-logging.basicConfig(
-    filename=os.path.join(
-        LOG_DIR, datetime.now(timezone.utc).strftime("chat_api_%Y%m%dT%H%M%SZ.log")
-    ),
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
