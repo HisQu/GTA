@@ -96,7 +96,7 @@ OPENAI_ASSISTANT_MODELS = [
     "gpt-4o",        # Baseline
     "gpt-5.2",       # Flagship test
     "gpt-5-mini",    # Speed test
-    "o3-mini"        # Reasoning test
+    "o3-mini",       # Reasoning test
     "gpt-5-nano"     # New Efficiency
 ]
 GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"]
