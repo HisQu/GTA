@@ -26,15 +26,6 @@ from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
-os.makedirs(LOG_DIR, exist_ok=True)
-logging.basicConfig(
-    filename=os.path.join(
-        LOG_DIR, datetime.now().strftime("assistant_api_%Y%m%dT%H%M%S.log")
-    ),
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -278,31 +269,33 @@ class AssistantAPIClient:
 
     async def cleanup_client(self, keep_conversations: bool = False) -> bool:
         logger.info(f"Initiating cleanup for assistant '{self.assistant_id}'.")
+        
+        # 1. Reset/Delete the assistant state
         deleted_successfully = False
         if self.assistant_id:
-            # Ensure the impl has the correct assistant_id if it relies on its internal state
             if self.api_type == "openai":
                 self.impl.assistant_id = self.assistant_id 
-            # For Gemini, self.impl.local_assistant_id should align if created by this client instance.
             
             deleted_successfully = await self.impl.delete_assistant()
             if deleted_successfully:
-                logger.info(f"Assistant '{self.assistant_id}' (or its configuration) was processed for deletion/reset by implementation.")
+                logger.info(f"Assistant '{self.assistant_id}' reset successfully.")
             else:
-                logger.warning(f"Implementation reported failure or no action for deleting/resetting assistant '{self.assistant_id}'.")
+                logger.warning(f"Failed to reset assistant '{self.assistant_id}'.")
         else:
-            logger.info("No assistant ID was set on the client; no server-side deletion/reset attempted.")
-            deleted_successfully = True # Considered success as there's nothing to delete
+            deleted_successfully = True
 
-        # Clear local state
+        # 2. Close the HTTP connection (Fixes ResourceWarnings)
+        if hasattr(self.impl, "close"):
+            await self.impl.close()
+
+        # 3. Clear local state
         self.assistant_id = None
         self.assistant_obj = None
         self.thread_id = None
         self.last_run_obj = None
         
         if not keep_conversations:
-            # Placeholder for deleting saved conversation files
-            logger.info("Cleanup: 'keep_conversations=False' - physical log deletion not yet implemented in facade.")
+            logger.info("Cleanup: 'keep_conversations=False' - physical log deletion not yet implemented.")
         
         logger.info("Client cleanup process finished.")
         return deleted_successfully

@@ -35,8 +35,23 @@ class OpenAIChatImplementation:
 
     def _make_messages(self, user_text: str) -> list[dict[str, str]]:
         msgs: list[dict[str, str]] = []
+        # Re-construct context from history or just prompt + user?
+        # Standard chat implementations usually send the full history + new message.
+        # Your previous code sent prompt + user_text only (stateless per turn?). 
+        # If you want memory, you should include self.history.
+        # Below assumes we want to send the Accumulated History:
+        
+        # NOTE: To strictly match your previous implementation behavior (which seemed to imply 
+        # persistent history for the record, but only sent prompt + current msg to API):
         if self.system_prompt:
-            msgs.append({"role": "system", "content": self.system_prompt})
+             msgs.append({"role": "system", "content": self.system_prompt})
+             
+        # If you want full conversation history context, uncomment the next lines:
+        # for item in self.history:
+        #     if item['role'] != 'system': # Avoid duping system
+        #         msgs.append({"role": item['role'], "content": item['content']})
+        
+        # But based on your previous snippet, you were sending just the prompt + current message:
         msgs.append({"role": "user", "content": user_text})
         return msgs
 
@@ -90,3 +105,4 @@ class OpenAIChatImplementation:
             ts = msg.get("timestamp", "")
             print(f"{role} {f'({ts})' if ts else ''}: {msg.get('content', '')}")
         print("--- End ---\n")
+        

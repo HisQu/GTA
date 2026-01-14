@@ -7,35 +7,28 @@ from datetime import datetime, timezone
 from typing import Any
 
 import backoff
-import google.generativeai as genai
-from google.api_core import exceptions as gexc
+from google import genai
+from google.genai import types
 
 logger = logging.getLogger(__name__)
 
 # Exceptions worth retrying on
 GEMINI_RETRYABLE_EXCEPTIONS = (
-    gexc.ResourceExhausted,
-    gexc.DeadlineExceeded,
-    gexc.ServiceUnavailable,
-    gexc.InternalServerError,
+    Exception, # Broad exception catch for the new SDK
 )
 
-
 class GeminiChatImplementation:
-    """Light chat wrapper for Google Gemini."""
+    """Light chat wrapper for Google Gemini using the google-genai SDK (v1.0)."""
 
     # ------------------------------------------------------------------
     # Construction ------------------------------------------------------
     # ------------------------------------------------------------------
     def __init__(self, api_key: str, model_name: str, prompt: str = "") -> None:
-        genai.configure(api_key=api_key)
+        # New SDK uses a Client instance
+        self.client = genai.Client(api_key=api_key)
         self.model_name = model_name
         self.system_prompt = prompt
-        self._model = genai.GenerativeModel(
-            model_name=model_name,
-            system_instruction=prompt or None,
-        )
-        self._chat_session = self._model.start_chat(history=[])
+        # We manage history manually to allow for stateless API usage if needed
         self._history: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------
@@ -46,6 +39,23 @@ class GeminiChatImplementation:
             {"role": role, "content": content, "timestamp": datetime.now(timezone.utc).isoformat()}
         )
 
+    def _get_sdk_history(self) -> list[types.Content]:
+        """Convert internal history to SDK Content objects."""
+        contents = []
+        for msg in self._history:
+            # Skip system messages in history as they are passed via config
+            if msg["role"] == "system":
+                continue
+            
+            # Map 'assistant' to 'model' for Gemini
+            role = "model" if msg["role"] == "assistant" else "user"
+            
+            contents.append(types.Content(
+                role=role,
+                parts=[types.Part(text=msg["content"])]
+            ))
+        return contents
+
     # ------------------------------------------------------------------
     # Public API --------------------------------------------------------
     # ------------------------------------------------------------------
@@ -53,21 +63,50 @@ class GeminiChatImplementation:
     async def send_message(self, message: str) -> str:
         """Append *message* to the chat session and return Gemini's reply."""
         self._record("user", message)
-        response = await self._chat_session.send_message_async(message)
-        self._record("assistant", response.text)
-        return response.text
+        
+        # Prepare context
+        contents = self._get_sdk_history()
+        
+        # Config for system prompt
+        config = types.GenerateContentConfig(
+            system_instruction=self.system_prompt if self.system_prompt else None,
+            temperature=1.0
+        )
+
+        # Async generation call
+        response = await self.client.aio.models.generate_content(
+            model=self.model_name,
+            contents=contents,
+            config=config
+        )
+        
+        reply = response.text
+        self._record("assistant", reply)
+        return reply
 
     @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=5)
     async def send_payload(self, system_prompt: str, user_message: str) -> str:
         """One-off call with a temporary *system_prompt* overriding the default."""
-        temp_model = genai.GenerativeModel(
-            model_name=self.model_name, system_instruction=system_prompt or None
-        )
+        # For payload, we don't persist to the main chat history until after execution?
+        # The original code recorded "system" and "user" to history.
         self._record("system", system_prompt)
         self._record("user", user_message)
-        response = await temp_model.generate_content_async(user_message)
-        self._record("assistant", response.text)
-        return response.text
+        
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt if system_prompt else None,
+            temperature=1.0
+        )
+        
+        # Just send the user message as a single turn (plus system prompt)
+        response = await self.client.aio.models.generate_content(
+            model=self.model_name,
+            contents=[types.Content(role="user", parts=[types.Part(text=user_message)])],
+            config=config
+        )
+        
+        reply = response.text
+        self._record("assistant", reply)
+        return reply
 
     # ------------------------------------------------------------------
     # History & I/O -----------------------------------------------------
@@ -90,3 +129,4 @@ class GeminiChatImplementation:
             role = msg["role"].capitalize()
             print(f"{role} ({msg['timestamp']}): {msg['content']}")
         print("--- End ---")
+        

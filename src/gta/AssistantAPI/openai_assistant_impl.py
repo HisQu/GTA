@@ -1,202 +1,310 @@
+# src/gta/AssistantAPI/openai_assistant_impl.py
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import os
+import hashlib
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, List, Dict
 
 import backoff
-import dotenv
-from openai import AsyncOpenAI, RateLimitError
-from openai.types.beta.assistant import Assistant
-from openai.types.beta.thread import Thread
-from openai.types.beta.threads.message import Message
-from openai.types.beta.threads.run import Run
+from openai import AsyncOpenAI, RateLimitError, BadRequestError
 from openai.types.file_object import FileObject
 
 logger = logging.getLogger(__name__)
 
+class OpenAIResponseWrapper:
+    """
+    Compatibility layer: Makes a new 'Response' object look like an old 'Run' object.
+    This ensures 'wait_for_run_completion' in the facade works without changes.
+    """
+    def __init__(self, response_obj: Any):
+        self._response = response_obj
+        self.id = response_obj.id
+        self.status = response_obj.status
+        self.model = response_obj.model
+        self.usage = getattr(response_obj, 'usage', None)
+        # Store output for immediate access if needed
+        self.output = getattr(response_obj, 'output', [])
 
 class OpenAIAssistantImplementation:
-    """Thin wrapper exposing OpenAI Assistants through a small, predictable API."""
+    """
+    Modern implementation using the OpenAI Responses API (2026).
+    
+    Architecture:
+    - Manages 'Assistant' configuration (instructions, tools, files) locally.
+    - Uses 'Conversations' for thread state.
+    - Uses 'Responses' for generation.
+    - Implements Prompt Caching for cost efficiency.
+    """
 
     # ------------------------------------------------------------------
-    # Construction ------------------------------------------------------
+    # Construction
     # ------------------------------------------------------------------
     def __init__(self, api_key: str, assistant_id: Optional[str] = None):
         self.client = AsyncOpenAI(api_key=api_key)
-        self.assistant_id = assistant_id
-        self.assistant: Optional[Assistant] = None
-        self.thread_id: Optional[str] = None
-        self.run: Optional[Run] = None
-        self.history: dict[str, list[dict[str, Any]]] = {}
+        
+        # Virtual Assistant ID: In the new API, "Assistants" are often just 
+        # configurations. We generate a local ID if one isn't provided.
+        self.assistant_id = assistant_id or f"local_asst_{os.urandom(4).hex()}"
+        
+        # Configuration State (The "Assistant" Brain)
+        self.current_model: str = "gpt-4o"
+        self.system_instructions: Optional[str] = None
+        self.tools_config: List[Dict[str, Any]] = []
+        self.attached_file_ids: List[str] = []
+        
+        # Session State (The "Thread" Context)
+        self.thread_id: Optional[str] = None  # Maps to OpenAI Conversation ID
+        self.last_response_wrapper: Optional[OpenAIResponseWrapper] = None
+        
+        # Local History Mirror:
+        # We keep a local copy of messages to allow fast 'get_latest_response' 
+        # without needing expensive API list calls.
+        self.history: Dict[str, List[Dict[str, Any]]] = {}
+
+    @property
+    def assistant(self) -> Any:
+        """
+        Returns a mock object representing the assistant's current configuration.
+        Required for backward compatibility with the Facade's access to self.impl.assistant.
+        """
+        return type('AssistantMock', (), {
+            'id': self.assistant_id,
+            'model': self.current_model,
+            'instructions': self.system_instructions,
+            'name': 'Virtual Assistant',
+            'tools': self.tools_config,
+            'file_ids': self.attached_file_ids
+        })()
 
     # ------------------------------------------------------------------
-    # Assistant lifecycle ----------------------------------------------
+    # Assistant Lifecycle
     # ------------------------------------------------------------------
     async def initialize(self) -> None:
+        """
+        No-op for the new API as we manage state locally.
+        """
         if self.assistant_id:
-            try:
-                self.assistant = await self.client.beta.assistants.retrieve(self.assistant_id)
-                logger.info(f"Retrieved OpenAI assistant {self.assistant_id}")
-            except Exception as e:
-                logger.error(f"Failed to retrieve OpenAI assistant {self.assistant_id}: {e}")
-                self.assistant = None
+            logger.info(f"Initialized OpenAI impl with virtual assistant ID {self.assistant_id}")
 
-
-    async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[Assistant, Thread]:
-        """Create a new assistant and an initial thread."""
-        self.assistant = await self.client.beta.assistants.create(
-            name=name, instructions=instructions, model=model
-        )
-        self.assistant_id = self.assistant.id
-        logger.info(f"Created OpenAI assistant {self.assistant_id} with model {model}")        
-        thread = await self.create_thread()
-        return self.assistant, thread
+    async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[Any, Any]:
+        """
+        Configures the local assistant state and creates the initial conversation.
+        """
+        self.system_instructions = instructions
+        self.current_model = model
+        
+        logger.info(f"Configured virtual OpenAI assistant {self.assistant_id} ({model})")
+        
+        # Create the initial thread (Conversation)
+        thread_mock = await self.create_thread()
+        
+        # Return (AssistantObj, ThreadObj)
+        return self.assistant, thread_mock
 
     async def delete_assistant(self) -> bool:
-        """Delete the assistant on the server and clear local state."""
-        if not self.assistant_id:
-            logger.warning("No OpenAI assistant_id set to delete.")
-            return False
-        try:
-            await self.client.beta.assistants.delete(assistant_id=self.assistant_id)
-            logger.info(f"Deleted OpenAI assistant {self.assistant_id}")
-            self.assistant_id = None
-            self.assistant = None
-            return True
-        except Exception as e:
-            logger.error(f"Failed to delete OpenAI assistant {self.assistant_id}: {e}")
-            return False
+        """Resets local configuration."""
+        self.system_instructions = None
+        self.attached_file_ids = []
+        self.tools_config = []
+        logger.info(f"Reset virtual OpenAI assistant {self.assistant_id}")
+        return True
+
+    async def update_assistant_prompt(self, instructions: str) -> Any:
+        """Updates the stored system instructions."""
+        self.system_instructions = instructions
+        logger.info(f"Updated instructions for virtual assistant {self.assistant_id}")
+        return self.assistant
 
     # ------------------------------------------------------------------
-    # Threads -----------------------------------------------------------
+    # Threads (Conversations)
     # ------------------------------------------------------------------
-    async def create_thread(self) -> Thread:
-        thread = await self.client.beta.threads.create()
-        logger.debug(f"Created OpenAI thread {thread.id}")
-        self.history[thread.id] = [] # Initialize history for the new thread
-        return thread
-    
+    async def create_thread(self) -> Any:
+        """Creates a new OpenAI Conversation object."""
+        try:
+            conversation = await self.client.conversations.create()
+            self.thread_id = conversation.id
+            self.history[self.thread_id] = [] # Init local history
+            
+            logger.debug(f"Created OpenAI conversation {self.thread_id}")
+            return conversation
+        except Exception as e:
+            logger.error(f"Error creating conversation: {e}")
+            raise
+
     async def delete_thread(self, thread_id: str) -> bool:
-        """Deletes a thread from the server."""
-        if not thread_id:
-            logger.warning("No OpenAI thread_id provided to delete.")
-            return False
-        try:
-            await self.client.beta.threads.delete(thread_id=thread_id)
-            logger.info(f"Deleted OpenAI thread {thread_id}")
-            if thread_id in self.history:
-                del self.history[thread_id]
-            return True
-        except Exception as e:
-            logger.error(f"Failed to delete OpenAI thread {thread_id}: {e}")
-            return False
+        """Clears local history reference."""
+        if thread_id in self.history:
+            del self.history[thread_id]
+        if self.thread_id == thread_id:
+            self.thread_id = None
+        return True
 
     # ------------------------------------------------------------------
-    # Runs & messaging --------------------------------------------------
+    # Responses (The Engine)
     # ------------------------------------------------------------------
-    def _ensure_thread_and_assistant(self, thread_id_override: Optional[str] = None) -> str:
-        active_thread_id = thread_id_override or self.thread_id
-        if not active_thread_id:
-            raise ValueError("No active or specified OpenAI thread.")
-        if not self.assistant_id:
-            raise ValueError("No OpenAI assistant configured or created for this operation.")
-        return active_thread_id
+    def _generate_cache_key(self) -> str:
+        """
+        Generates a hash of instructions+tools. 
+        Used to hit OpenAI's Prompt Cache for cost savings.
+        """
+        content = f"{self.system_instructions or ''}-{json.dumps(self.tools_config, sort_keys=True)}"
+        return hashlib.md5(content.encode()).hexdigest()
+
+    def _log_message(self, thread_id: str, role: str, content: str, annotations: list = None):
+        """Updates local history for consistent retrieval."""
+        self.history.setdefault(thread_id, []).append({
+            "role": role,
+            "content": content,
+            "annotations": annotations or [],
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
 
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
-    async def submit_message_to_assistant(self, text: str, thread_id: Optional[str] = None) -> Run:
-        active_thread_id = self._ensure_thread_and_assistant(thread_id)
-        
-        await self.client.beta.threads.messages.create(
-            thread_id=active_thread_id, role="user", content=text
-        )
-        self.history.setdefault(active_thread_id, []).append(
-            {"role": "user", "content": text, "ts": datetime.now(timezone.utc).isoformat()}
-        )
-        logger.debug(f"Submitted message to OpenAI thread {active_thread_id}")
-        self.run = await self.client.beta.threads.runs.create(
-            thread_id=active_thread_id, assistant_id=self.assistant_id
-        )
-        return self.run
-
-    @backoff.on_exception(backoff.expo, RateLimitError)
-    async def _create_run(self, model_override: Optional[str] = None) -> Run:
-        params = {"thread_id": self.thread_id, "assistant_id": self.assistant_id}
-        if model_override:
-            params["model"] = model_override
-        self.run = await self.client.beta.threads.runs.create(**params)  # type: ignore[arg-type]
-        return self.run
-
-    async def wait_on_run(self, run_obj: Optional[Run] = None, thread_id_obj: Optional[str] = None) -> Run:
-        current_run = run_obj or self.run
-        active_thread_id = thread_id_obj or self.thread_id
-
-        if not active_thread_id or not current_run:
-            raise ValueError("OpenAI run or thread_id not specified or available in implementation.")
-        
-        logger.debug(f"Waiting on OpenAI run {current_run.id} in thread {active_thread_id}")
-        while current_run.status in {"queued", "in_progress"}:
-            await asyncio.sleep(0.5)
-            current_run = await self.client.beta.threads.runs.retrieve(
-                thread_id=active_thread_id, run_id=current_run.id
-            )
-        self.run = current_run
-        logger.debug(f"OpenAI run {current_run.id} finished with status: {current_run.status}")
-        return current_run
-
-    # ------------------------------------------------------------------
-    # Retrieval ---------------------------------------------------------
-    # ------------------------------------------------------------------
-    @backoff.on_exception(backoff.expo, RateLimitError, max_tries=3)
-    async def get_response_messages(self, thread_id: Optional[str] = None) -> list[Message]:
+    async def submit_message_to_assistant(self, text: str, thread_id: Optional[str] = None) -> OpenAIResponseWrapper:
         active_thread_id = thread_id or self.thread_id
         if not active_thread_id:
-            raise ValueError("No OpenAI thread_id specified for retrieving messages.")
+            raise ValueError("No active conversation (thread) ID.")
+
+        # 1. Log User Message Locally
+        self._log_message(active_thread_id, "user", text)
+
+        # 2. Prepare Inputs
+        input_items: List[Dict[str, Any]] = [{"role": "user", "content": text}]
         
-        messages_page = await self.client.beta.threads.messages.list(
-            thread_id=active_thread_id, order="asc" # Get messages in chronological order
-        )
-        return messages_page.data
+        # 3. Handle Files (Injection)
+        if self.attached_file_ids:
+            for fid in self.attached_file_ids:
+                 input_items.append({
+                     "type": "file_search_file" if "pdf" in fid else "image_file",
+                     "file_id": fid
+                 })
 
-    # ------------------------------------------------------------------
-    # Files -------------------------------------------------------------
-    # ------------------------------------------------------------------
-    async def upload_file_to_assistant(self, path: str) -> FileObject:
-        if not self.assistant_id:
-            raise ValueError("No OpenAI assistant to upload file to.")
-        with open(path, "rb") as fh:
-            file_obj = await self.client.files.create(file=fh, purpose="assistants")
-        logger.info(f"Uploaded file {path} to OpenAI, File ID: {file_obj.id}")
-        return file_obj
-
-    async def update_assistant_files(self, file_ids: list[str], tools: list[dict[str, Any]] | None = None) -> Assistant:
-        if not self.assistant_id:
-            raise ValueError("No OpenAI assistant_id to update files for.")
-        params: dict[str, Any] = {"file_ids": file_ids}
-        if tools is not None: # Only include tools if provided, to not overwrite existing ones with None
-            params["tools"] = tools
+        # 4. Prepare Response Parameters (Sanitization)
+        cache_key = self._generate_cache_key()
         
-        self.assistant = await self.client.beta.assistants.update(self.assistant_id, **params) # type: ignore[arg-type]
-        logger.info(f"Updated files for OpenAI assistant {self.assistant_id}. File IDs: {file_ids}")
-        return self.assistant
+        # Build the arguments dict dynamically to avoid sending None/Empty values
+        create_kwargs = {
+            "model": self.current_model,
+            "conversation": active_thread_id,
+            "input": input_items,
+            "instructions": self.system_instructions,
+            "store": True,
+        }
 
-    async def update_assistant_prompt(self, instructions: str) -> Assistant:
-        if not self.assistant_id:
-            raise ValueError("No OpenAI assistant_id to update.")
-        self.assistant = await self.client.beta.assistants.update(
-            self.assistant_id, instructions=instructions # type: ignore[arg-type]
-        )
-        logger.info(f"Updated instructions for OpenAI assistant {self.assistant_id}")
-        return self.assistant
+        # Only add tools if they actually exist
+        if self.tools_config:
+            create_kwargs["tools"] = self.tools_config
+
+        # 5. Prompt Caching Logic (Default to True)
+        create_kwargs["prompt_cache_key"] = cache_key
+        create_kwargs["prompt_cache_retention"] = "24h"
+
+        logger.debug(f"Creating response for {active_thread_id} [Model: {self.current_model}] Params: {create_kwargs.keys()}")
+        
+        try:
+            # 6. API Call (With Smart Retry)
+            try:
+                # First attempt: With caching parameters
+                response = await self.client.responses.create(**create_kwargs)
+            except BadRequestError as e:
+                # If model doesn't support caching parameters (400), retry without them
+                error_msg = str(e).lower()
+                if "parameter" in error_msg or "invalid_request_error" in error_msg or "prompt_cache" in error_msg:
+                    logger.warning(f"Model {self.current_model} rejected cache params ({e}). Retrying without caching.")
+                    create_kwargs.pop("prompt_cache_key", None)
+                    create_kwargs.pop("prompt_cache_retention", None)
+                    response = await self.client.responses.create(**create_kwargs)
+                else:
+                    # Re-raise if it's a different 400 error (e.g. content policy)
+                    raise 
+
+        except Exception as e:
+            logger.error(f"Failed to create response with model {self.current_model}: {e}")
+            raise
+
+        # 7. Process Output
+        self.last_response_wrapper = OpenAIResponseWrapper(response)
+        
+        if hasattr(response, 'output'):
+            for item in response.output:
+                if item.type == 'message' and item.role == 'assistant':
+                    for content_part in item.content:
+                        if content_part.type == 'output_text':
+                            text_val = content_part.text
+                            if not isinstance(text_val, str):
+                                text_val = json.dumps(text_val)
+                                
+                            self._log_message(
+                                active_thread_id, 
+                                "assistant", 
+                                text_val, 
+                                getattr(content_part, 'annotations', [])
+                            )
+
+        return self.last_response_wrapper
+
+    async def wait_on_run(self, run_obj: Any = None, thread_id_obj: Optional[str] = None) -> OpenAIResponseWrapper:
+        """
+        Handles waiting. If the response was created in background mode, we poll.
+        Otherwise, we just return the completed wrapper.
+        """
+        wrapper = run_obj or self.last_response_wrapper
+        if not wrapper:
+            raise ValueError("No response object to wait on.")
+            
+        if wrapper.status in ["completed", "failed", "cancelled"]:
+            return wrapper
+
+        # Poll if still in progress
+        while wrapper.status in ["queued", "in_progress"]:
+            await asyncio.sleep(0.5)
+            updated_resp = await self.client.responses.retrieve(wrapper.id)
+            wrapper = OpenAIResponseWrapper(updated_resp)
+        
+        self.last_response_wrapper = wrapper
+        return wrapper
 
     # ------------------------------------------------------------------
-    # Content helpers ---------------------------------------------------
+    # Retrieval & Helpers
     # ------------------------------------------------------------------
+    @backoff.on_exception(backoff.expo, RateLimitError, max_tries=3)
+    async def get_response_messages(self, thread_id: Optional[str] = None) -> list[Any]:
+        """
+        Returns history in a format that 'extract_message_content' can parse.
+        """
+        active_thread_id = thread_id or self.thread_id
+        if not active_thread_id:
+            raise ValueError("No thread_id specified.")
+            
+        local_msgs = self.history.get(active_thread_id, [])
+        
+        # Mocking OpenAI Message Objects structure
+        mock_messages = []
+        for msg in local_msgs:
+            # We create a dummy object structure to mimic the SDK's Message object
+            content_obj = type('Content', (), {
+                'type': 'text',
+                'text': type('Text', (), {
+                    'value': msg['content'],
+                    'annotations': msg['annotations']
+                })()
+            })()
+            
+            msg_obj = type('Message', (), {
+                'role': msg['role'],
+                'content': [content_obj]
+            })()
+            mock_messages.append(msg_obj)
+            
+        return mock_messages
+
     @staticmethod
-    def extract_message_content(messages: list[Message]):
+    def extract_message_content(messages: list[Any]):
+        """Parses the mock objects returned by get_response_messages."""
         results: list[tuple[str, list[Any]]] = []
         for msg in messages:
             for block in msg.content:
@@ -205,18 +313,54 @@ class OpenAIAssistantImplementation:
         return results
 
     @staticmethod
-    def get_latest_message_content(messages: list[Message]):
+    def get_latest_message_content(messages: list[Any]):
         return OpenAIAssistantImplementation.extract_message_content(messages[-1:])[0] if messages else None
 
     # ------------------------------------------------------------------
-    # Persistence -------------------------------------------------------
+    # Files
+    # ------------------------------------------------------------------
+    async def upload_file_to_assistant(self, path: str) -> FileObject:
+        """Uploads a file to OpenAI (Storage)."""
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"File not found: {path}")
+        with open(path, "rb") as fh:
+            # Use 'assistants' purpose for broad compatibility
+            file_obj = await self.client.files.create(file=fh, purpose="assistants")
+        logger.info(f"Uploaded file {path}, ID: {file_obj.id}")
+        return file_obj
+
+    async def update_assistant_files(self, file_ids: list[str], tools: list[dict[str, Any]] | None = None) -> Any:
+        """
+        Updates the local configuration. 
+        These files/tools will be injected into the NEXT 'submit_message' call.
+        """
+        self.attached_file_ids = file_ids
+        if tools is not None:
+            self.tools_config = tools
+            
+        logger.info(f"Updated config: {len(file_ids)} files, {len(self.tools_config)} tools.")
+        
+        return self.assistant
+
+    # ------------------------------------------------------------------
+    # Persistence
     # ------------------------------------------------------------------
     def save_conversation_to_file(self, thread_id: Optional[str] = None, out_dir: Optional[str] = None) -> None:
+        """Dumps the in-memory history to JSON."""
         thread_id = thread_id or self.thread_id
         if not thread_id or thread_id not in self.history:
             return
         out_dir = out_dir or os.path.join(os.path.dirname(__file__), "conversations", "assistant")
         os.makedirs(out_dir, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        with open(os.path.join(out_dir, f"conversation_openai_{thread_id}_{ts}.json"), "w", encoding="utf-8") as fh:
+        fname = f"conversation_openai_{thread_id}_{ts}.json"
+        
+        with open(os.path.join(out_dir, fname), "w", encoding="utf-8") as fh:
             json.dump(self.history[thread_id], fh, ensure_ascii=False, indent=2)
+
+    async def close(self):
+        """Closes the underlying HTTP client to release network resources."""
+        if self.client:
+            await self.client.close()
+            logger.debug("OpenAI HTTP client closed.")
+            
