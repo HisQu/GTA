@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gta"
-version = "0.1.0"
+version = "0.2.0"
 description = "GPT and Gemini API clients for Digital Humanities projects"
 authors = [{name = "rebecca", email = "rebecca.fendt@campus.lmu.de"}]
 readme = "README.md"
