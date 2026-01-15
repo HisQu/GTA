@@ -9,10 +9,7 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
-from datetime import datetime
 from typing import Any, Optional, Union
-
-import dotenv
 
 from gta.model_definitions import (
     resolve_model_api,

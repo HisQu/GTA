@@ -95,8 +95,8 @@ GEMINI_CHAT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"] # Keeps cost low, 
 OPENAI_ASSISTANT_MODELS = [
     "gpt-4o",        # Baseline
     "gpt-5.2",       # Flagship test
-    "gpt-5-mini",    # Speed test
-    "o3-mini"        # Reasoning test
+    "gpt5-mini",    # Speed test
+    "o3-mini",        # Reasoning test
     "gpt-5-nano"     # New Efficiency
 ]
 GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"]
@@ -110,24 +110,28 @@ class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     async def _expect_capital_of_france(self, model_name: str) -> None:
         """
         Validates the public signature: client.send_message(str) -> str
+        Also enforces deterministic resource cleanup.
         """
         test_logger.info(f"Testing basic response for model: {model_name}")
+
+        prompt = "What is the capital of France? Respond with only the city name."
+        test_logger.debug(f"Sending prompt to {model_name}: '{prompt}'")
+
         try:
-            client = ChatAPIClient(model=model_name)
-            prompt = "What is the capital of France? Respond with only the city name."
-            test_logger.debug(f"Sending prompt to {model_name}: '{prompt}'")
-            
-            # PUBLIC API CALL
-            response = await client.send_message(prompt)
-            
-            # Log the actual response
-            test_logger.info(f"Received response from {model_name}: '{response}'") 
-            
+            async with ChatAPIClient(model=model_name) as client:
+                response = await client.send_message(prompt)
+
+            test_logger.info(f"Received response from {model_name}: '{response}'")
+
             self.assertIsNotNone(response, f"Response from {model_name} should not be None")
-            # Loose check to accommodate slightly chatty models
-            self.assertIn("paris", response.strip().lower(), f"Model {model_name} failed to provide the correct capital. Got: '{response}'")
+            self.assertIn(
+                "paris",
+                response.strip().lower(),
+                f"Model {model_name} failed to provide the correct capital. Got: '{response}'",
+            )
+
         except Exception as e:
-            test_logger.error(f"Test for model {model_name} failed with exception: {e}", exc_info=True) 
+            test_logger.error(f"Test for model {model_name} failed with exception: {e}", exc_info=True)
             self.fail(f"Test for model {model_name} failed with exception: {e}")
 
 # Factory for creating test methods for ChatAPIClient basic tests
@@ -253,13 +257,12 @@ def _create_assistant_lifecycle_test(model_name_for_creation: str, provider_type
             test_logger.error(f"Assistant lifecycle test for {model_name_for_creation} failed.", exc_info=True)
             self.fail(f"Assistant lifecycle test for {model_name_for_creation} failed: {e}")
         finally:
-            if created_assistant_id:
-                test_logger.info(f"[AssistantTest] Cleaning up {provider_type} assistant: {created_assistant_id}")
-                # PUBLIC API CALL: cleanup_client
-                cleanup_success = await client.cleanup_client(keep_conversations=True)
-                self.assertTrue(cleanup_success, f"{provider_type} client cleanup ({model_name_for_creation}) should succeed.")
-            else:
-                test_logger.info(f"[AssistantTest] No {provider_type} assistant ID was established, skipping cleanup.")
+            test_logger.info(f"[AssistantTest] Cleaning up {provider_type} client")
+            cleanup_success = await client.cleanup_client(keep_conversations=True)
+            self.assertTrue(
+                cleanup_success,
+                f"{provider_type} client cleanup ({model_name_for_creation}) should succeed.",
+            )
     return test_case
 
 # Dynamically add test methods to TestAssistantAPIClient

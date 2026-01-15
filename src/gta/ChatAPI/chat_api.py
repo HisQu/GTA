@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -16,20 +15,31 @@ from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
 from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
 
 # ---------------------------------------------------------------------------
-# Logging -------------------------------------------------------------------
+# Logging
 # ---------------------------------------------------------------------------
 logger = logging.getLogger(__name__)
 
+
 # ---------------------------------------------------------------------------
-# Client --------------------------------------------------------------------
+# Client
 # ---------------------------------------------------------------------------
 class ChatAPIClient:
-    """High-level chat wrapper choosing OpenAI or Gemini behind the scenes."""
+    """High-level chat wrapper choosing OpenAI or Gemini behind the scenes.
+
+    IMPORTANT:
+    This client owns network resources (HTTP connections) via the underlying SDK clients.
+    Call `await close()` (or use `async with`) to close transports deterministically.
+    This is especially important under unittest.IsolatedAsyncioTestCase (Windows/Proactor),
+    where event loops are closed after each test.
+    """
 
     def __init__(self, model: str, prompt: str = "") -> None:
         load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+
         self.model_name, self.api_type = resolve_model_api(model)
         self.prompt = prompt
+
+        self._closed = False
 
         if self.api_type == "openai":
             key = os.getenv(OPENAI_API_KEY_ENV)
@@ -47,17 +57,65 @@ class ChatAPIClient:
             )
 
     # ------------------------------------------------------------------
-    # Messaging ---------------------------------------------------------
+    # Context manager (recommended)
+    # ------------------------------------------------------------------
+    async def __aenter__(self) -> "ChatAPIClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+    async def aclose(self) -> None:
+        """Alias for close() to match common async client naming."""
+        await self.close()
+
+    async def close(self) -> None:
+        """Close underlying transport resources deterministically."""
+        if self._closed:
+            return
+        self._closed = True
+
+        impl = getattr(self, "impl", None)
+        if impl is None:
+            return
+
+        # Prefer explicit async close patterns if present
+        try:
+            if hasattr(impl, "aclose") and callable(getattr(impl, "aclose")):
+                await impl.aclose()
+                return
+
+            if hasattr(impl, "close") and callable(getattr(impl, "close")):
+                res = impl.close()
+                # close() might be sync or async depending on provider implementation
+                if asyncio.iscoroutine(res):
+                    await res
+                return
+
+        except Exception:
+            logger.exception("Failed while closing ChatAPIClient implementation")
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("ChatAPIClient is closed. Create a new instance or use it as an async context manager.")
+
+    # ------------------------------------------------------------------
+    # Messaging
     # ------------------------------------------------------------------
     async def send_message(self, text: str) -> str:
         """Send *text* using the configured backend."""
+        self._ensure_open()
         return await self.impl.send_message(text)
 
     async def send_payload(self, system_prompt: str, user_message: str) -> str:
+        self._ensure_open()
         return await self.impl.send_payload(system_prompt, user_message)
 
     # ------------------------------------------------------------------
-    # History -----------------------------------------------------------
+    # History
     # ------------------------------------------------------------------
     def get_conversation_history(self) -> list[dict[str, Any]]:
         return self.impl.get_conversation_history()
@@ -66,7 +124,7 @@ class ChatAPIClient:
         self.impl.pretty_print_conversation()
 
     # ------------------------------------------------------------------
-    # Persistence -------------------------------------------------------
+    # Persistence
     # ------------------------------------------------------------------
     def _default_path(self) -> str:
         base = os.path.join(os.path.dirname(__file__), "conversations", "chat")
@@ -81,13 +139,13 @@ class ChatAPIClient:
 
 
 # ---------------------------------------------------------------------------
-# Demo ----------------------------------------------------------------------
+# Demo
 # ---------------------------------------------------------------------------
 async def _demo() -> None:
-    client = ChatAPIClient("gpt-4o", prompt="You are concise.")
-    print(await client.send_message("Who invented Python?"))
-    client.pretty_print_conversation()
-    client.save_conversation_to_file()
+    async with ChatAPIClient("gpt-4o", prompt="You are concise.") as client:
+        print(await client.send_message("Who invented Python?"))
+        client.pretty_print_conversation()
+        client.save_conversation_to_file()
 
 
 if __name__ == "__main__":

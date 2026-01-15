@@ -130,3 +130,8 @@ class GeminiChatImplementation:
             print(f"{role} ({msg['timestamp']}): {msg['content']}")
         print("--- End ---")
         
+    async def close(self) -> None:
+        return
+
+    async def aclose(self) -> None:
+        await self.close()
