@@ -9,7 +9,10 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
+from datetime import datetime
 from typing import Any, Optional, Union
+
+import dotenv
 
 from gta.model_definitions import (
     resolve_model_api,
@@ -229,7 +232,10 @@ class AssistantAPIClient:
         
         if latest_content_tuple:
             response_text = latest_content_tuple[0]
-            logger.info(f"Latest assistant response in thread '{self.thread_id}': '{response_text[:100]}...'")
+            if logging.getLogger().isEnabledFor(logging.DEBUG):
+                logger.debug(f"Latest assistant response in thread '{self.thread_id}': '{response_text}...'")
+            else:                
+                logger.info(f"Latest assistant response in thread '{self.thread_id}': '{response_text[:100]}...'")
             return response_text
         logger.info(f"No assistant response found in thread '{self.thread_id}'.")
         return None
