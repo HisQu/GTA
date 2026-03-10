@@ -288,8 +288,8 @@ Consider trimming history or switching to a larger-context model.
 | `models/gemini-2.5-flash` | 1 000 000 | 65 536 | ✓ |
 | `models/gemini-3-pro-preview` | 1 000 000 | 65 536 | ✓ |
 | `models/gemini-3-flash-preview` | 1 000 000 | 65 536 | ✓ |
-| `gpt-5.2-pro` | 1 000 000 | 128 000 | ✓ |
-| `gpt-5.2` | 512 000 | 64 000 | ✓ |
+| `gpt-5.2-pro` | 272 000 | 128 000 | ✓ |
+| `gpt-5.2` | 272 000 | 128 000 | ✓ |
 | `gpt-4o` | 128 000 | 16 384 | ✓ |
 | `o3-mini` | 200 000 | 100 000 | ✓ |
 
