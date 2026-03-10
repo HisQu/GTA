@@ -169,3 +169,128 @@ Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hi
 | `gemini-flash`| `gemini-3-flash-preview`| **Gemini 3 Flash**. Pro-Level Intelligenz, extrem schnell. |
 | `gemini-image`| `gemini-3-pro-image-preview` | **Nano Banana**. State-of-the-Art Bildgenerierung. |
 | `gemini-2.5-flash` | `gemini-2.5-flash` | Legacy Flash Modell. |
+| `gemini-2.5-pro`   | `gemini-2.5-pro`   | Legacy Pro Modell.   |
+
+---
+
+## Model Capabilities API (Source of Truth für Token-Limits)
+
+GTA ist die **zentrale Source of Truth** für Context-Window- und Token-Limits aller registrierten Modelle.
+Consumer wie OPA oder datamodel-workflow sollen **keine eigenen hardcoded Maps** mehr pflegen, sondern diese API nutzen.
+
+### Datenmodell
+
+```python
+@dataclass
+class ModelCapabilities:
+    model_name: str                    # Vollständiger API-Name
+    context_window_tokens: int | None  # Max. Input-Token
+    max_output_tokens: int | None      # Max. Output-Token
+    supports_tools: bool | None        # Tool/Function Calling unterstützt?
+    source: Literal[
+        "provider_live",    # Live-Abfrage bei Provider erfolgreich
+        "provider_static",  # GTA-gepflegte statische Tabelle
+        "gta_fallback",     # Unbekanntes Modell – sichere Minimalwerte
+    ]
+    fetched_at: datetime               # UTC-Zeitstempel
+    ttl_seconds: int                   # Cache-Lebenszeit
+```
+
+### Einzelnes Modell abfragen
+
+```python
+import asyncio
+from gta import get_model_capabilities
+
+async def main():
+    # Kurzname oder vollständiger API-Name, beides möglich
+    caps = await get_model_capabilities("gemini-2.5-pro")
+    print(caps.context_window_tokens)   # 2000000
+    print(caps.max_output_tokens)       # 65536
+    print(caps.source)                  # "provider_live" oder "provider_static"
+
+    # Budget-Prüfung: warnt automatisch per logging.WARNING wenn zu knapp
+    caps.warn_if_exceeds(1_800_000, label="system + history")
+
+asyncio.run(main())
+```
+
+### Alle Modelle auf einmal abfragen (für Capabilities-Tabelle)
+
+```python
+import asyncio
+from gta import list_model_capabilities
+
+async def build_limits_table():
+    all_caps = await list_model_capabilities()
+    for c in all_caps:
+        print(f"{c.model_name:45s}  ctx={c.context_window_tokens:>10}  out={c.max_output_tokens:>7}  src={c.source}")
+
+asyncio.run(build_limits_table())
+```
+
+### Über `AssistantAPIClient` (wenn bereits ein Client existiert)
+
+```python
+from gta import AssistantAPIClient
+
+client = AssistantAPIClient(model_name_for_creation="gemini-2.5-flash")
+
+# Capabilities des eigenen Modells
+caps = await client.get_model_capabilities()
+
+# Capabilities eines anderen Modells
+caps_pro = await client.get_model_capabilities("gemini-2.5-pro")
+
+# Alle Modelle
+all_caps = await client.list_model_capabilities()
+```
+
+### Cache-Verhalten
+
+| Parameter | Beschreibung |
+|:---|:---|
+| `refresh=False` (Default) | Cache-Eintrag wird genutzt, solange er nicht abgelaufen ist |
+| `refresh=True` | Cache wird ignoriert, frischer Fetch wird erzwungen |
+| `ttl_seconds=21600` (Default 6h) | Lebensdauer des Cache-Eintrags |
+
+Der Cache ist **thread-safe** und **in-memory** (kein Redis/Disk). Er wird pro Prozess gehalten.
+
+### Fallback-Strategie und Warnungen
+
+Für **Gemini**-Modelle versucht GTA zunächst eine Live-Abfrage bei der Google API (`provider_live`).
+Schlägt diese fehl (kein API-Key, Netzwerkfehler), wird die statische Tabelle in `capabilities.py` genutzt (`provider_static`).
+
+Für **OpenAI**-Modelle gibt es keine öffentliche Limits-API; GTA nutzt immer `provider_static`.
+
+Ist ein Modell weder in der statischen Tabelle noch im GTA-Registry bekannt, wird ein **WARNING** geloggt und ein sicherer Minimalwert zurückgegeben (`gta_fallback`, 8 192 context / 2 048 output).
+
+```
+WARNING gta.capabilities – Model 'unknown-model-xyz' is not in GTA's static limits table.
+Returning gta_fallback values (context_window=8192, max_output=2048).
+Add an entry to _STATIC_LIMITS in capabilities.py for accurate budgeting.
+```
+
+Budget-Überschreitungen werden ebenfalls per WARNING geloggt:
+
+```
+WARNING gta.capabilities – Token budget exceeded for model 'models/gemini-2.5-pro':
+system + history uses 2100000 tokens but the context window is only 2000000 tokens
+(100000 over limit, source='provider_static').
+Consider trimming history or switching to a larger-context model.
+```
+
+### Bekannte Limits (Auszug)
+
+| Modell | Context Window | Max Output | Tools |
+|:---|---:|---:|:---:|
+| `models/gemini-2.5-pro` | 2 000 000 | 65 536 | ✓ |
+| `models/gemini-2.5-flash` | 1 000 000 | 65 536 | ✓ |
+| `models/gemini-3-pro-preview` | 1 000 000 | 65 536 | ✓ |
+| `models/gemini-3-flash-preview` | 1 000 000 | 65 536 | ✓ |
+| `gpt-5.2-pro` | 1 000 000 | 128 000 | ✓ |
+| `gpt-5.2` | 512 000 | 64 000 | ✓ |
+| `gpt-4o` | 128 000 | 16 384 | ✓ |
+| `o3-mini` | 200 000 | 100 000 | ✓ |
+
+Die vollständige Tabelle befindet sich in `src/gta/capabilities.py` → `_STATIC_LIMITS`.

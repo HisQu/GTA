@@ -57,6 +57,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Literal, Optional, Tuple
 
+from google import genai
+
 from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     _GEMINI_MODELS_FULL,
@@ -246,8 +248,6 @@ async def _fetch_gemini_live(
     Returns ``None`` on any error so that callers can fall back gracefully.
     """
     try:
-        from google import genai  # local import to avoid hard dependency at module load
-
         client = genai.Client(api_key=api_key)
         model_info = await client.aio.models.get(model=full_model_name)
 
