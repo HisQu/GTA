@@ -90,14 +90,14 @@ _STATIC_LIMITS: Dict[str, Tuple[Optional[int], Optional[int], Optional[bool]]] =
     "o3-mini":              (200_000, 100_000, True),
     "gpt-4o":               (128_000,  16_384, True),
 
-    # GPT-5 family – published specs from OpenAI (Dec 2025 / early 2026).
-    # Source: OpenAI platform documentation.
-    "gpt-5.2-pro":          (272_000, 128_000, True),
-    "gpt-5.2":              (272_000, 128_000, True),
-    "gpt-5.2-chat-latest":  (128_000,  16_384, True),
-    "gpt-5.1-codex":        (272_000, 128_000, True),
-    "gpt-5-mini":           (272_000, 128_000, True),
-    "gpt-5-nano":           (272_000, 128_000, True),
+    # GPT-5 family – published specs from OpenAI platform documentation.
+    # Context window: 400,000 tokens; Max output: 128,000 tokens for all GPT-5 variants.
+    "gpt-5.2-pro":          (400_000, 128_000, True),
+    "gpt-5.2":              (400_000, 128_000, True),
+    "gpt-5.2-chat-latest":  (400_000, 128_000, True),
+    "gpt-5.1-codex":        (400_000, 128_000, True),
+    "gpt-5-mini":           (400_000, 128_000, True),
+    "gpt-5-nano":           (400_000, 128_000, True),
 
     # ── Google Gemini ───────────────────────────────────────────────────────
     # Taken from model comments in model_definitions.py and official Gemini docs.
