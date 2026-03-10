@@ -7,21 +7,48 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import backoff
-from openai import AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
 
 logger = logging.getLogger(__name__)
 
+# All transient OpenAI errors worth retrying automatically.
+_OPENAI_RETRYABLE = (RateLimitError, InternalServerError, APIConnectionError)
+
+
+def _log_openai_backoff(details: dict) -> None:
+    logger.warning(
+        "OpenAI transient error (attempt %d, %.1fs elapsed): %s — retrying in %.1fs",
+        details["tries"],
+        details["elapsed"],
+        details.get("exception"),
+        details["wait"],
+    )
+
 
 class OpenAIChatImplementation:
-    """Light-weight wrapper for plain chat completion calls via OpenAI’s async SDK."""
+    """Light-weight wrapper for plain chat completion calls via OpenAI's async SDK."""
 
-    def __init__(self, api_key: str, model_name: str, prompt: str = "", *, auto_close: bool = True) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model_name: str,
+        prompt: str = "",
+        *,
+        auto_close: bool = True,
+        max_retries: int = 5,
+        retry_max_wait: float = 60.0,
+    ) -> None:
         """
         auto_close:
             If True (recommended for short-lived clients / unit tests), the underlying HTTP client
             is closed after each request. This prevents ResourceWarnings and 'Event loop is closed'
             errors under unittest.IsolatedAsyncioTestCase on Windows.
             If False (recommended for long-lived services), you MUST call await close().
+        max_retries:
+            Maximum total number of attempts (initial attempt + retries).
+            E.g. ``5`` means 1 initial call and up to 4 automatic retries.
+        retry_max_wait:
+            Maximum seconds to wait between consecutive retry attempts.
         """
         self.client: Optional[AsyncOpenAI] = AsyncOpenAI(api_key=api_key)
         self.model_name = model_name
@@ -29,6 +56,8 @@ class OpenAIChatImplementation:
         self.history: list[dict[str, Any]] = []
         self._closed = False
         self._auto_close = auto_close
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
 
         if prompt:
             self.history.append({"role": "system", "content": prompt})
@@ -77,40 +106,62 @@ class OpenAIChatImplementation:
         if self._closed or self.client is None:
             raise RuntimeError("OpenAIChatImplementation is closed. Create a new instance or use it as an async context manager.")
 
-    @backoff.on_exception(backoff.expo, RateLimitError)
     async def send_message(self, message: str) -> str:
-        """Send *message* using the preset system prompt and return the assistant’s reply."""
+        """Send *message* using the preset system prompt and return the assistant's reply."""
         self._ensure_open()
-        self._record("user", message)
+        messages = self._make_messages(message)
+
+        @backoff.on_exception(
+            backoff.expo,
+            _OPENAI_RETRYABLE,
+            max_tries=self.max_retries,
+            max_value=self.retry_max_wait,
+            on_backoff=_log_openai_backoff,
+        )
+        async def _call() -> Any:
+            return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                model=self.model_name,
+                messages=messages,
+            )
 
         try:
-            resp = await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=self._make_messages(message),
-            )
+            resp = await _call()
             reply = resp.choices[0].message.content or ""
+            # Record to history only after a successful call to avoid duplicates.
+            self._record("user", message)
             self._record("assistant", reply)
             return reply
         finally:
             if self._auto_close:
                 await self.close()
 
-    @backoff.on_exception(backoff.expo, RateLimitError)
     async def send_payload(self, system_prompt: str, user_message: str) -> str:
         """Send a one-off *system_prompt* + *user_message*, bypassing the default prompt."""
         self._ensure_open()
-        self._record("system", system_prompt)
-        self._record("user", user_message)
+        api_messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ]
+
+        @backoff.on_exception(
+            backoff.expo,
+            _OPENAI_RETRYABLE,
+            max_tries=self.max_retries,
+            max_value=self.retry_max_wait,
+            on_backoff=_log_openai_backoff,
+        )
+        async def _call() -> Any:
+            return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                model=self.model_name,
+                messages=api_messages,
+            )
 
         try:
-            resp = await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
-            )
+            resp = await _call()
             reply = resp.choices[0].message.content or ""
+            # Record to history only after a successful call to avoid duplicates.
+            self._record("system", system_prompt)
+            self._record("user", user_message)
             self._record("assistant", reply)
             return reply
         finally:

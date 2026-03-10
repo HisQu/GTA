@@ -10,10 +10,23 @@ from datetime import datetime, timezone
 from typing import Any, Optional, List, Dict
 
 import backoff
-from openai import AsyncOpenAI, RateLimitError, BadRequestError
+from openai import APIConnectionError, AsyncOpenAI, BadRequestError, InternalServerError, RateLimitError
 from openai.types.file_object import FileObject
 
 logger = logging.getLogger(__name__)
+
+# All transient OpenAI errors worth retrying automatically.
+_OPENAI_RETRYABLE = (RateLimitError, InternalServerError, APIConnectionError)
+
+
+def _log_openai_backoff(details: dict) -> None:
+    logger.warning(
+        "OpenAI transient error (attempt %d, %.1fs elapsed): %s — retrying in %.1fs",
+        details["tries"],
+        details["elapsed"],
+        details.get("exception"),
+        details["wait"],
+    )
 
 class OpenAIResponseWrapper:
     """
@@ -43,7 +56,23 @@ class OpenAIAssistantImplementation:
     # ------------------------------------------------------------------
     # Construction
     # ------------------------------------------------------------------
-    def __init__(self, api_key: str, assistant_id: Optional[str] = None):
+    def __init__(
+        self,
+        api_key: str,
+        assistant_id: Optional[str] = None,
+        *,
+        max_retries: int = 5,
+        retry_max_wait: float = 60.0,
+    ):
+        """
+        Parameters
+        ----------
+        max_retries:
+            Maximum total number of attempts (initial attempt + retries).
+            E.g. ``5`` means 1 initial call and up to 4 automatic retries.
+        retry_max_wait:
+            Maximum seconds to wait between consecutive retry attempts.
+        """
         self.client = AsyncOpenAI(api_key=api_key)
         
         # Virtual Assistant ID: In the new API, "Assistants" are often just 
@@ -64,6 +93,9 @@ class OpenAIAssistantImplementation:
         # We keep a local copy of messages to allow fast 'get_latest_response' 
         # without needing expensive API list calls.
         self.history: Dict[str, List[Dict[str, Any]]] = {}
+
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
 
     @property
     def assistant(self) -> Any:
@@ -163,31 +195,25 @@ class OpenAIAssistantImplementation:
             "timestamp": datetime.now(timezone.utc).isoformat()
         })
 
-    @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
     async def submit_message_to_assistant(self, text: str, thread_id: Optional[str] = None) -> OpenAIResponseWrapper:
         active_thread_id = thread_id or self.thread_id
         if not active_thread_id:
             raise ValueError("No active conversation (thread) ID.")
 
-        # 1. Log User Message Locally
-        self._log_message(active_thread_id, "user", text)
-
-        # 2. Prepare Inputs
+        # 1. Prepare Inputs BEFORE the retry loop to avoid duplicate history entries.
         input_items: List[Dict[str, Any]] = [{"role": "user", "content": text}]
-        
-        # 3. Handle Files (Injection)
+
+        # 2. Handle Files (Injection)
         if self.attached_file_ids:
             for fid in self.attached_file_ids:
-                 input_items.append({
-                     "type": "file_search_file" if "pdf" in fid else "image_file",
-                     "file_id": fid
-                 })
+                input_items.append({
+                    "type": "file_search_file" if "pdf" in fid else "image_file",
+                    "file_id": fid
+                })
 
-        # 4. Prepare Response Parameters (Sanitization)
+        # 3. Prepare Response Parameters
         cache_key = self._generate_cache_key()
-        
-        # Build the arguments dict dynamically to avoid sending None/Empty values
-        create_kwargs = {
+        create_kwargs: Dict[str, Any] = {
             "model": self.current_model,
             "conversation": active_thread_id,
             "input": input_items,
@@ -195,21 +221,26 @@ class OpenAIAssistantImplementation:
             "store": True,
         }
 
-        # Only add tools if they actually exist
         if self.tools_config:
             create_kwargs["tools"] = self.tools_config
 
-        # 5. Prompt Caching Logic (Default to True)
+        # 4. Prompt Caching (default enabled)
         create_kwargs["prompt_cache_key"] = cache_key
         create_kwargs["prompt_cache_retention"] = "24h"
 
         logger.debug(f"Creating response for {active_thread_id} [Model: {self.current_model}] Params: {create_kwargs.keys()}")
-        
-        try:
-            # 6. API Call (With Smart Retry)
+
+        @backoff.on_exception(
+            backoff.expo,
+            _OPENAI_RETRYABLE,
+            max_tries=self.max_retries,
+            max_value=self.retry_max_wait,
+            on_backoff=_log_openai_backoff,
+        )
+        async def _call() -> Any:
             try:
-                # First attempt: With caching parameters
-                response = await self.client.responses.create(**create_kwargs)
+                # First attempt: with caching parameters
+                return await self.client.responses.create(**create_kwargs)
             except BadRequestError as e:
                 # If model doesn't support caching parameters (400), retry without them
                 error_msg = str(e).lower()
@@ -217,18 +248,19 @@ class OpenAIAssistantImplementation:
                     logger.warning(f"Model {self.current_model} rejected cache params ({e}). Retrying without caching.")
                     create_kwargs.pop("prompt_cache_key", None)
                     create_kwargs.pop("prompt_cache_retention", None)
-                    response = await self.client.responses.create(**create_kwargs)
-                else:
-                    # Re-raise if it's a different 400 error (e.g. content policy)
-                    raise 
+                    return await self.client.responses.create(**create_kwargs)
+                raise  # Re-raise if it's a different 400 error (e.g. content policy)
 
+        try:
+            response = await _call()
         except Exception as e:
             logger.error(f"Failed to create response with model {self.current_model}: {e}")
             raise
 
-        # 7. Process Output
+        # 5. Process Output — log to history only after a successful call.
+        self._log_message(active_thread_id, "user", text)
         self.last_response_wrapper = OpenAIResponseWrapper(response)
-        
+
         if hasattr(response, 'output'):
             for item in response.output:
                 if item.type == 'message' and item.role == 'assistant':
@@ -237,11 +269,11 @@ class OpenAIAssistantImplementation:
                             text_val = content_part.text
                             if not isinstance(text_val, str):
                                 text_val = json.dumps(text_val)
-                                
+
                             self._log_message(
-                                active_thread_id, 
-                                "assistant", 
-                                text_val, 
+                                active_thread_id,
+                                "assistant",
+                                text_val,
                                 getattr(content_part, 'annotations', [])
                             )
 
@@ -271,7 +303,7 @@ class OpenAIAssistantImplementation:
     # ------------------------------------------------------------------
     # Retrieval & Helpers
     # ------------------------------------------------------------------
-    @backoff.on_exception(backoff.expo, RateLimitError, max_tries=3)
+    @backoff.on_exception(backoff.expo, _OPENAI_RETRYABLE, max_tries=3)
     async def get_response_messages(self, thread_id: Optional[str] = None) -> list[Any]:
         """
         Returns history in a format that 'extract_message_content' can parse.

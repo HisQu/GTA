@@ -8,14 +8,43 @@ from typing import Any, Optional, List, Dict
 import backoff
 from google import genai
 from google.genai import types
+from google.genai.errors import ClientError, ServerError
 
 logger = logging.getLogger(__name__)
 
-# Exceptions that merit a retry via backoff
-# We catch broad exceptions here as the new SDK wraps HTTP errors differently
-GEMINI_RETRYABLE_EXCEPTIONS = (
-    Exception,
-)
+
+def _giveup_gemini(exc: Exception) -> bool:
+    """Return ``True`` to stop retrying (i.e. the error is *not* transient).
+
+    Retry policy:
+    - ``ServerError`` (5xx, including 503 Service Unavailable) → always retry.
+    - ``ClientError`` with HTTP 429 (ResourceExhausted / quota) → retry.
+    - Any other ``ClientError`` (401, 400, …) → give up immediately.
+    - Unknown exceptions that look transient from their message → retry.
+    - Everything else → give up.
+    """
+    if isinstance(exc, ServerError):
+        return False  # 5xx is always transient – retry
+    if isinstance(exc, ClientError):
+        return exc.code != 429  # only retry quota/rate-limit errors
+    # Fallback: inspect the string representation for SDK versions that do
+    # not surface typed exceptions consistently.
+    msg = str(exc).lower()
+    retryable_patterns = (
+        "503", "service unavailable", "unavailable",
+        "429", "resource has been exhausted", "quota exceeded", "rate limit",
+    )
+    return not any(k in msg for k in retryable_patterns)
+
+
+def _log_gemini_backoff(details: dict) -> None:
+    logger.warning(
+        "Gemini transient error (attempt %d, %.1fs elapsed): %s — retrying in %.1fs",
+        details["tries"],
+        details["elapsed"],
+        details.get("exception"),
+        details["wait"],
+    )
 
 class GeminiAssistantImplementation:
     """
@@ -23,9 +52,26 @@ class GeminiAssistantImplementation:
     Mimics the OpenAI Assistants interface while managing state locally.
     """
 
-    def __init__(self, api_key: str, model_name: str, assistant_id: Optional[str] = None,
-                 pro_model_name: Optional[str] = None, flash_model_name: Optional[str] = None):
-        
+    def __init__(
+        self,
+        api_key: str,
+        model_name: str,
+        assistant_id: Optional[str] = None,
+        pro_model_name: Optional[str] = None,
+        flash_model_name: Optional[str] = None,
+        *,
+        max_retries: int = 3,
+        retry_max_wait: float = 60.0,
+    ):
+        """
+        Parameters
+        ----------
+        max_retries:
+            Maximum total number of attempts (initial attempt + retries).
+            E.g. ``3`` means 1 initial call and up to 2 automatic retries.
+        retry_max_wait:
+            Maximum seconds to wait between consecutive retry attempts.
+        """
         # Initialize the new Client. This is the entry point for all v1.0 interactions.
         self.client = genai.Client(api_key=api_key)
         
@@ -45,7 +91,9 @@ class GeminiAssistantImplementation:
         self.history: dict[str, list[dict[str, Any]]] = {}
         self.thread_id: Optional[str] = None
         self.last_run: Optional[dict[str, Any]] = None
-        self.files: dict[str, Any] = {} 
+        self.files: dict[str, Any] = {}
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
 
     # ---------------------------------------------------------------------
     # Internal helpers
@@ -131,7 +179,6 @@ class GeminiAssistantImplementation:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
-    @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=3)
     async def submit_message_to_assistant(
         self, message_content: str, thread_id: Optional[str] = None
     ) -> dict[str, Any]:
@@ -143,54 +190,75 @@ class GeminiAssistantImplementation:
         if not active_thread_id:
              raise ValueError("No active thread")
 
-        # 1. Log the new User Message immediately
-        self._log_message(active_thread_id, "user", message_content)
-        
-        # 2. Prepare the full context (History + New Message) for the API
-        full_contents = self._get_history_for_sdk(active_thread_id)
-        
-        try:
-            # 3. Call API
-            response = self.client.models.generate_content(
-                model=self.current_model_name,
+        # 1. Build the full context BEFORE the retry loop so that history is not
+        #    duplicated when the inner call is retried.
+        new_content = types.Content(
+            role="user", parts=[types.Part(text=message_content)]
+        )
+        # Include existing history (SDK format) + new user message
+        full_contents = self._get_history_for_sdk(active_thread_id) + [new_content]
+
+        async def _do_generate(model_name: str) -> Any:
+            """Inner coroutine – wrapped with backoff below."""
+            return await self.client.aio.models.generate_content(
+                model=model_name,
                 contents=full_contents,
-                config=self._get_generation_config()
+                config=self._get_generation_config(),
             )
-            
-            response_text = response.text
-            
-            # 4. Log Response
-            self._log_message(active_thread_id, "assistant", response_text)
 
-            # 5. Create a Mock Run object for Facade compatibility
-            run_id = str(uuid.uuid4())
-            self.last_run = {
-                "id": run_id, "thread_id": active_thread_id,
-                "assistant_id": self.local_assistant_id, "status": "completed",
-                "model": self.current_model_name,
-                "created_at": int(datetime.now(timezone.utc).timestamp()),
-            }
-            return self.last_run
+        @backoff.on_exception(
+            backoff.expo,
+            Exception,
+            max_tries=self.max_retries,
+            max_value=self.retry_max_wait,
+            giveup=_giveup_gemini,
+            on_backoff=_log_gemini_backoff,
+        )
+        async def _call_with_retry() -> Any:
+            return await _do_generate(self.current_model_name)
 
+        try:
+            response = await _call_with_retry()
         except Exception as e:
-            # Check for Resource Exhaustion to trigger fallback
-            if "429" in str(e) or "Resource has been exhausted" in str(e):
-                 logger.warning(f"ResourceExhausted for {self.current_model_name}: {e}")
-                 
-                 # Attempt fallback if configured
-                 if (self.current_model_name == self.pro_model_name and 
-                     self.flash_model_name and 
-                     not self.is_on_fallback_model):
-                     
-                     logger.info(f"Switching to fallback model: {self.flash_model_name}")
-                     self.current_model_name = self.flash_model_name
-                     self.is_on_fallback_model = True
-                     
-                     # Recursive retry with the new model
-                     return await self.submit_message_to_assistant(message_content, active_thread_id)
-            
+            # Check for Resource Exhaustion to trigger Pro → Flash fallback.
+            # Use typed exception check; fall back to string check for un-typed SDK errors.
+            is_quota_error = (isinstance(e, ClientError) and e.code == 429) or (
+                not isinstance(e, (ClientError, ServerError))
+                and ("429" in str(e) or "resource has been exhausted" in str(e).lower())
+            )
+            if is_quota_error:
+                logger.warning(f"ResourceExhausted for {self.current_model_name}: {e}")
+
+                if (
+                    self.current_model_name == self.pro_model_name
+                    and self.flash_model_name
+                    and not self.is_on_fallback_model
+                ):
+                    logger.info(f"Switching to fallback model: {self.flash_model_name}")
+                    self.current_model_name = self.flash_model_name
+                    self.is_on_fallback_model = True
+
+                    # Recursive retry with the new model
+                    return await self.submit_message_to_assistant(message_content, active_thread_id)
+
             logger.error(f"Gemini API Error: {e}")
             raise
+
+        response_text = response.text
+
+        # 2. Log messages only after a successful call to avoid duplicates.
+        self._log_message(active_thread_id, "user", message_content)
+        self._log_message(active_thread_id, "assistant", response_text)
+
+        # 3. Create a Mock Run object for Facade compatibility
+        run_id = str(uuid.uuid4())
+        self.last_run = {
+            "id": run_id, "thread_id": active_thread_id,
+            "assistant_id": self.local_assistant_id, "status": "completed",
+            "model": self.current_model_name,
+            "created_at": int(datetime.now(timezone.utc).timestamp()),
+        }
+        return self.last_run
 
     async def get_response_messages(self, thread_id: Optional[str] = None) -> list[dict[str, Any]]:
        """
