@@ -22,6 +22,12 @@ from gta.model_definitions import (
 
 from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
 from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
+from gta.capabilities import (
+    ModelCapabilities,
+    get_model_capabilities as _get_model_capabilities,
+    list_model_capabilities as _list_model_capabilities,
+    DEFAULT_TTL_SECONDS,
+)
 
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------
@@ -321,6 +327,76 @@ class AssistantAPIClient:
             logger.info(f"Conversation for thread '{self.thread_id}' attempted to be saved by implementation in '{output_dir}'.")
         except Exception as e:
             logger.error(f"Error during save_conversation_log for thread '{self.thread_id}': {e}")
+
+    # ------------------------------------------------------------------
+    # Capability / limit queries  (delegate to gta.capabilities)
+    # ------------------------------------------------------------------
+
+    async def get_model_capabilities(
+        self,
+        model_name: Optional[str] = None,
+        *,
+        refresh: bool = False,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    ) -> ModelCapabilities:
+        """Return capabilities (context window, output limit, tool support) for a model.
+
+        Parameters
+        ----------
+        model_name:
+            Any name accepted by GTA (short alias or full API name).
+            Defaults to the model this client was created with.
+        refresh:
+            When ``True``, bypass the in-memory cache and fetch fresh data.
+        ttl_seconds:
+            TTL for the newly fetched cache entry (default: 6 h).
+
+        Returns
+        -------
+        ModelCapabilities
+            Source field indicates whether the value came from the live API,
+            a static GTA table, or the safe fallback floor.
+
+        Example
+        -------
+        >>> caps = await client.get_model_capabilities()
+        >>> caps.context_window_tokens
+        1000000
+        >>> caps.warn_if_exceeds(900_000, label="system + history")
+        """
+        target = model_name if model_name is not None else self.initial_model_name
+        return await _get_model_capabilities(target, refresh=refresh, ttl_seconds=ttl_seconds)
+
+    async def list_model_capabilities(
+        self,
+        *,
+        refresh: bool = False,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+    ) -> list[ModelCapabilities]:
+        """Return capabilities for **all** models registered in GTA.
+
+        This is useful for consumers (OPA, datamodel-workflow) that need a
+        full capabilities table without maintaining their own hardcoded maps.
+
+        Parameters
+        ----------
+        refresh:
+            When ``True``, bypass the cache for every model.
+        ttl_seconds:
+            TTL applied to freshly fetched entries.
+
+        Returns
+        -------
+        list[ModelCapabilities]
+            One entry per unique full API model name registered in GTA.
+
+        Example
+        -------
+        >>> all_caps = await client.list_model_capabilities()
+        >>> for c in all_caps:
+        ...     print(f"{c.model_name}: {c.context_window_tokens} tokens ({c.source})")
+        """
+        return await _list_model_capabilities(refresh=refresh, ttl_seconds=ttl_seconds)
 
 
 # ---------------------------------------------------------------------------
