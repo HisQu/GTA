@@ -13,21 +13,9 @@ import backoff
 from openai import AsyncOpenAI, RateLimitError, BadRequestError
 from openai.types.file_object import FileObject
 
-logger = logging.getLogger(__name__)
+from gta.AssistantAPI.run_result import RunResult
 
-class OpenAIResponseWrapper:
-    """
-    Compatibility layer: Makes a new 'Response' object look like an old 'Run' object.
-    This ensures 'wait_for_run_completion' in the facade works without changes.
-    """
-    def __init__(self, response_obj: Any):
-        self._response = response_obj
-        self.id = response_obj.id
-        self.status = response_obj.status
-        self.model = response_obj.model
-        self.usage = getattr(response_obj, 'usage', None)
-        # Store output for immediate access if needed
-        self.output = getattr(response_obj, 'output', [])
+logger = logging.getLogger(__name__)
 
 class OpenAIAssistantImplementation:
     """
@@ -58,7 +46,7 @@ class OpenAIAssistantImplementation:
         
         # Session State (The "Thread" Context)
         self.thread_id: Optional[str] = None  # Maps to OpenAI Conversation ID
-        self.last_response_wrapper: Optional[OpenAIResponseWrapper] = None
+        self.last_run_result: Optional[RunResult] = None
         
         # Local History Mirror:
         # We keep a local copy of messages to allow fast 'get_latest_response' 
@@ -163,8 +151,16 @@ class OpenAIAssistantImplementation:
             "timestamp": datetime.now(timezone.utc).isoformat()
         })
 
+    @staticmethod
+    def _response_to_run_result(response_obj: Any) -> RunResult:
+        return RunResult(
+            id=response_obj.id,
+            status=getattr(response_obj, "status", "unknown"),
+            model=getattr(response_obj, "model", None),
+        )
+
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
-    async def submit_message_to_assistant(self, text: str, thread_id: Optional[str] = None) -> OpenAIResponseWrapper:
+    async def submit_message_to_assistant(self, text: str, thread_id: Optional[str] = None) -> RunResult:
         active_thread_id = thread_id or self.thread_id
         if not active_thread_id:
             raise ValueError("No active conversation (thread) ID.")
@@ -227,7 +223,7 @@ class OpenAIAssistantImplementation:
             raise
 
         # 7. Process Output
-        self.last_response_wrapper = OpenAIResponseWrapper(response)
+        self.last_run_result = self._response_to_run_result(response)
         
         if hasattr(response, 'output'):
             for item in response.output:
@@ -245,28 +241,28 @@ class OpenAIAssistantImplementation:
                                 getattr(content_part, 'annotations', [])
                             )
 
-        return self.last_response_wrapper
+        return self.last_run_result
 
-    async def wait_on_run(self, run_obj: Any = None, thread_id_obj: Optional[str] = None) -> OpenAIResponseWrapper:
+    async def wait_on_run(self, run_obj: Optional[RunResult] = None, thread_id_obj: Optional[str] = None) -> RunResult:
         """
         Handles waiting. If the response was created in background mode, we poll.
-        Otherwise, we just return the completed wrapper.
+        Otherwise, we just return the completed run result.
         """
-        wrapper = run_obj or self.last_response_wrapper
-        if not wrapper:
+        run_result = run_obj or self.last_run_result
+        if not run_result:
             raise ValueError("No response object to wait on.")
             
-        if wrapper.status in ["completed", "failed", "cancelled"]:
-            return wrapper
+        if run_result.status in ["completed", "failed", "cancelled"]:
+            return run_result
 
         # Poll if still in progress
-        while wrapper.status in ["queued", "in_progress"]:
+        while run_result.status in ["queued", "in_progress"]:
             await asyncio.sleep(0.5)
-            updated_resp = await self.client.responses.retrieve(wrapper.id)
-            wrapper = OpenAIResponseWrapper(updated_resp)
+            updated_resp = await self.client.responses.retrieve(run_result.id)
+            run_result = self._response_to_run_result(updated_resp)
         
-        self.last_response_wrapper = wrapper
-        return wrapper
+        self.last_run_result = run_result
+        return run_result
 
     # ------------------------------------------------------------------
     # Retrieval & Helpers

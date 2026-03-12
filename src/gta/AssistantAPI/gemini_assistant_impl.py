@@ -9,6 +9,8 @@ import backoff
 from google import genai
 from google.genai import types
 
+from gta.AssistantAPI.run_result import RunResult
+
 logger = logging.getLogger(__name__)
 
 # Exceptions that merit a retry via backoff
@@ -44,7 +46,7 @@ class GeminiAssistantImplementation:
         # In-memory storage for conversation history and files
         self.history: dict[str, list[dict[str, Any]]] = {}
         self.thread_id: Optional[str] = None
-        self.last_run: Optional[dict[str, Any]] = None
+        self.last_run: Optional[RunResult] = None
         self.files: dict[str, Any] = {} 
 
     # ---------------------------------------------------------------------
@@ -134,7 +136,7 @@ class GeminiAssistantImplementation:
     @backoff.on_exception(backoff.expo, GEMINI_RETRYABLE_EXCEPTIONS, max_tries=3)
     async def submit_message_to_assistant(
         self, message_content: str, thread_id: Optional[str] = None
-    ) -> dict[str, Any]:
+    ) -> RunResult:
         """
         Sends a message to Gemini using the full conversation history context.
         Implements fallback logic if the primary model is exhausted/unavailable.
@@ -162,14 +164,13 @@ class GeminiAssistantImplementation:
             # 4. Log Response
             self._log_message(active_thread_id, "assistant", response_text)
 
-            # 5. Create a Mock Run object for Facade compatibility
+            # 5. Create a provider-neutral run object for Facade compatibility
             run_id = str(uuid.uuid4())
-            self.last_run = {
-                "id": run_id, "thread_id": active_thread_id,
-                "assistant_id": self.local_assistant_id, "status": "completed",
-                "model": self.current_model_name,
-                "created_at": int(datetime.now(timezone.utc).timestamp()),
-            }
+            self.last_run = RunResult(
+                id=run_id,
+                status="completed",
+                model=self.current_model_name,
+            )
             return self.last_run
 
         except Exception as e:
@@ -208,7 +209,7 @@ class GeminiAssistantImplementation:
             })
        return messages
 
-    async def wait_on_run(self, run: dict[str, Any], thread_id: Optional[str] = None) -> dict[str, Any]:
+    async def wait_on_run(self, run: RunResult, thread_id: Optional[str] = None) -> RunResult:
         """Gemini is synchronous, so the run is always complete immediately."""
         return run
 
