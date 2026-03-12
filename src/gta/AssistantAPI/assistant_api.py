@@ -19,6 +19,12 @@ from gta.model_definitions import (
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
 )
+from gta.capabilities import (
+    ModelCapabilities,
+    get_model_capabilities as _get_model_capabilities,
+    list_registered_model_capabilities as _list_registered_model_capabilities,
+    list_available_models as _list_available_models,
+)
 
 from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
 from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
@@ -348,6 +354,27 @@ class AssistantAPIClient:
             logger.info(f"Conversation for thread '{self.thread_id}' attempted to be saved by implementation in '{output_dir}'.")
         except Exception as e:
             logger.error(f"Error during save_conversation_log for thread '{self.thread_id}': {e}")
+
+    async def get_model_capabilities(
+        self,
+        model_name: Optional[str] = None,
+        *,
+        prefer_live: bool = True,
+    ) -> ModelCapabilities:
+        target = model_name or self.initial_model_name
+        return await _get_model_capabilities(target, prefer_live=prefer_live)
+
+    async def list_registered_model_capabilities(
+        self,
+        *,
+        prefer_live: bool = True,
+    ) -> list[ModelCapabilities]:
+        return await _list_registered_model_capabilities(prefer_live=prefer_live)
+
+    async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:
+        if provider not in (None, "openai", "google"):
+            raise ValueError("provider must be one of: None, 'openai', 'google'")
+        return await _list_available_models(provider=provider)
 
 
 # ---------------------------------------------------------------------------
