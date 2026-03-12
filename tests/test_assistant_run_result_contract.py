@@ -27,7 +27,7 @@ class _FakeOpenAIImpl:
         self,
         api_key: str,
         assistant_id: str | None = None,
-        max_retries: int = 5,
+        max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ):
         self.api_key = api_key

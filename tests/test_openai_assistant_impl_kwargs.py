@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+from openai import RateLimitError
 
 project_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(project_root / "src"))
@@ -58,6 +59,24 @@ class TestOpenAIAssistantCreateKwargs(unittest.IsolatedAsyncioTestCase):
 
         await impl.submit_message_to_assistant("hello", "thread-1")
         self.assertEqual(captured_kwargs.get("instructions"), "Use concise answers.")
+
+    async def test_retries_transient_error_and_history_has_no_duplicate_user(self) -> None:
+        impl = self._make_impl()
+        impl.max_retries = 3
+
+        rate_limit_exc = RateLimitError(
+            message="rate limit",
+            response=MagicMock(status_code=429, headers={}),
+            body={"error": {"message": "rate limit"}},
+        )
+        impl.client.responses.create = AsyncMock(side_effect=[rate_limit_exc, _make_response()])
+
+        await impl.submit_message_to_assistant("hello", "thread-1")
+
+        self.assertEqual(impl.client.responses.create.call_count, 2)
+        history = impl.history["thread-1"]
+        user_messages = [m for m in history if m["role"] == "user" and m["content"] == "hello"]
+        self.assertEqual(len(user_messages), 1)
 
 
 if __name__ == "__main__":

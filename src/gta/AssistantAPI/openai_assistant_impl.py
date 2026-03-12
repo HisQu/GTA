@@ -46,7 +46,7 @@ class OpenAIAssistantImplementation:
         api_key: str,
         assistant_id: Optional[str] = None,
         *,
-        max_retries: int = 5,
+        max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ) -> None:
         self.client = AsyncOpenAI(api_key=api_key)
