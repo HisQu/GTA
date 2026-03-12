@@ -68,6 +68,7 @@ class ChatAPIClient:
                 prompt=prompt,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
+                auto_close=False,
             )
         else:
             key = os.getenv(GOOGLE_API_KEY_ENV)

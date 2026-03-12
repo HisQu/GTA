@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass
 from typing import Literal, Optional
@@ -128,7 +129,9 @@ async def list_registered_model_capabilities(
     prefer_live: bool = True,
 ) -> list[ModelCapabilities]:
     all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values()]))
-    return [await get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models]
+    return await asyncio.gather(
+        *(get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models)
+    )
 
 
 async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
@@ -161,12 +164,17 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if "google" in providers:
         google_key = os.getenv(GOOGLE_API_KEY_ENV)
         if google_key:
-            client = genai.Client(api_key=google_key)
-            ids: list[str] = []
-            for model in client.models.list():
-                methods = getattr(model, "supported_generation_methods", []) or getattr(model, "supported_actions", [])
-                if "generateContent" in methods:
-                    ids.append(model.name)
-            result["google"] = sorted(set(ids))
+            def _list_google_generate_models() -> list[str]:
+                client = genai.Client(api_key=google_key)
+                ids: list[str] = []
+                for model in client.models.list():
+                    methods = getattr(model, "supported_generation_methods", []) or getattr(
+                        model, "supported_actions", []
+                    )
+                    if "generateContent" in methods:
+                        ids.append(model.name)
+                return sorted(set(ids))
+
+            result["google"] = await asyncio.to_thread(_list_google_generate_models)
 
     return result
