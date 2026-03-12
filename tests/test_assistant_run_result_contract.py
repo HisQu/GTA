@@ -11,7 +11,9 @@ sys.path.insert(0, str(project_root / "src"))
 
 # gta/__init__.py imports ChatAPI which imports dotenv.
 # Keep this test self-contained even if optional deps are missing.
-if "dotenv" not in sys.modules:
+try:
+    import dotenv  # type: ignore[unused-import]
+except ImportError:
     dotenv_stub = types.ModuleType("dotenv")
     dotenv_stub.load_dotenv = lambda *args, **kwargs: None
     sys.modules["dotenv"] = dotenv_stub
