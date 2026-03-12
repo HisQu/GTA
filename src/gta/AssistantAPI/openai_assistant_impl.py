@@ -157,6 +157,8 @@ class OpenAIAssistantImplementation:
             id=response_obj.id,
             status=getattr(response_obj, "status", "unknown"),
             model=getattr(response_obj, "model", None),
+            usage=getattr(response_obj, "usage", None),
+            output=getattr(response_obj, "output", None),
         )
 
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)

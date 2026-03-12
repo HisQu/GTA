@@ -27,7 +27,13 @@ class _FakeOpenAIImpl:
         self.thread_id = None
 
     async def submit_message_to_assistant(self, text: str, thread_id: str | None = None) -> RunResult:
-        return RunResult(id="openai-run-1", status="in_progress", model="gpt-4o")
+        return RunResult(
+            id="openai-run-1",
+            status="in_progress",
+            model="gpt-4o",
+            usage={"total_tokens": 42},
+            output=[{"type": "message"}],
+        )
 
     async def wait_on_run(self, run_obj: RunResult, thread_id_obj: str | None = None) -> RunResult:
         return RunResult(id=run_obj.id, status="completed", model=run_obj.model)
@@ -76,6 +82,7 @@ class TestAssistantRunResultContract(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("completed", completed_run.status)
                 self.assertTrue(hasattr(completed_run, "id"))
                 self.assertTrue(hasattr(completed_run, "status"))
+                self.assertEqual(completed_run.status, completed_run.get("status"))
 
 
 if __name__ == "__main__":
