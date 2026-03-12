@@ -183,7 +183,7 @@ class AssistantAPIClient:
         logger.info(f"Started new thread: '{self.thread_id}'")
         return self.thread_id # type: ignore
 
-    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> Optional[str]:
+    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> str:
         if not self.thread_id:
             raise RuntimeError("No active thread. Call start_new_thread() or init_assistant() first.")
         if previous_conversation:
