@@ -53,7 +53,6 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "models/gemini-2.5-flash": (1_048_576, 65_536, True),
     "models/gemini-2.5-pro": (1_048_576, 65_536, True),
     "models/gemini-2.5-flash-lite": (1_048_576, 65_536, True),
-    "models/gemini-3-pro-preview": (1_048_576, 65_536, True),
     "models/gemini-3-flash-preview": (1_048_576, 65_536, True),
     "models/gemini-3.1-pro-preview": (1_048_576, 65_536, True),
     "models/gemini-3.1-flash-lite-preview": (1_048_576, 65_536, True),

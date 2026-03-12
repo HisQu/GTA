@@ -61,13 +61,6 @@ _OPENAI_MODELS_FULL: dict[str, str] = {
 _GEMINI_MODELS_FULL: dict[str, str] = {
     # --- Gemini 3 Family (Preview - Jan 2025 Knowledge Cutoff) ---
     
-    # Gemini 3 Pro
-    # Context: 1M Input / 64k Output. 
-    # Cost: $2.00/1M (<200k), $4.00/1M (>200k) Input | $12.00/1M Output.
-    # Capabilities: Agentic workflows, autonomous coding, complex multimodal reasoning.
-    # Settings: Default temp 1.0. Supports thinking_level="high" (dynamic).
-    "gemini-3-pro-preview": "models/gemini-3-pro-preview",
-
     # Gemini 3 Flash
     # Context: 1M Input / 64k Output.
     # Cost: $0.50/1M Input | $3.00/1M Output.
@@ -121,7 +114,6 @@ _SHORT_TO_FULL_OPENAI: dict[str, str] = {
 _SHORT_TO_FULL_GEMINI: dict[str, str] = {
     # Exact versions requested in tests
     "gemini-3.0-flash": "models/gemini-3-flash-preview",
-    "gemini-3.0-pro": "models/gemini-3-pro-preview",
     "gemini-3.1-pro": "models/gemini-3.1-pro-preview",
     "gemini-3.1-flash-light": "models/gemini-3.1-flash-lite-preview",
     "gemini-3.1-flash-lite": "models/gemini-3.1-flash-lite-preview",
