@@ -155,11 +155,12 @@ class OpenAIAssistantImplementation:
             "model": self.current_model,
             "conversation": active_thread_id,
             "input": input_items,
-            "instructions": self.system_instructions,
             "store": True,
             "prompt_cache_key": cache_key,
             "prompt_cache_retention": "24h",
         }
+        if self.system_instructions is not None:
+            create_kwargs["instructions"] = self.system_instructions
         if self.tools_config:
             create_kwargs["tools"] = self.tools_config
 

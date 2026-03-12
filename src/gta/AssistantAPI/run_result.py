@@ -16,7 +16,10 @@ class RunResult:
 
     def __getitem__(self, key: str) -> Any:
         """Backward-compatible dict-style access (e.g. run["status"])."""
-        return getattr(self, key)
+        try:
+            return getattr(self, key)
+        except AttributeError:
+            raise KeyError(key) from None
 
     def get(self, key: str, default: Any = None) -> Any:
         """

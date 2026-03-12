@@ -11,37 +11,10 @@ from google.genai import types
 from google.genai.errors import ClientError, ServerError
 
 from gta.AssistantAPI.run_result import RunResult
+from gta.google_retry import giveup_gemini as _giveup_gemini
+from gta.google_retry import log_gemini_backoff as _log_gemini_backoff
 
 logger = logging.getLogger(__name__)
-
-
-def _giveup_gemini(exc: Exception) -> bool:
-    """Return True to stop retrying (i.e. error is not transient)."""
-    if isinstance(exc, ServerError):
-        return False
-    if isinstance(exc, ClientError):
-        return exc.code != 429
-    msg = str(exc).lower()
-    retryable_patterns = (
-        "503",
-        "service unavailable",
-        "unavailable",
-        "429",
-        "resource has been exhausted",
-        "quota exceeded",
-        "rate limit",
-    )
-    return not any(k in msg for k in retryable_patterns)
-
-
-def _log_gemini_backoff(details: dict) -> None:
-    logger.warning(
-        "Gemini transient error (attempt %d, %.1fs elapsed): %s - retrying in %.1fs",
-        details["tries"],
-        details["elapsed"],
-        details.get("exception"),
-        details["wait"],
-    )
 
 
 class GeminiAssistantImplementation:

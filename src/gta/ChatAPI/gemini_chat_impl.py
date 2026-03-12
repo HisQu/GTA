@@ -9,43 +9,10 @@ from typing import Any
 import backoff
 from google import genai
 from google.genai import types
-from google.genai.errors import ClientError, ServerError
+from gta.google_retry import giveup_gemini as _giveup_gemini
+from gta.google_retry import log_gemini_backoff as _log_gemini_backoff
 
 logger = logging.getLogger(__name__)
-
-
-def _giveup_gemini(exc: Exception) -> bool:
-    """Return ``True`` to stop retrying (i.e. the error is *not* transient).
-
-    Retry policy:
-    - ``ServerError`` (5xx, including 503 Service Unavailable) → always retry.
-    - ``ClientError`` with HTTP 429 (ResourceExhausted / quota) → retry.
-    - Any other ``ClientError`` (401, 400, …) → give up immediately.
-    - Unknown exceptions that look transient from their message → retry.
-    - Everything else → give up.
-    """
-    if isinstance(exc, ServerError):
-        return False  # 5xx is always transient – retry
-    if isinstance(exc, ClientError):
-        return exc.code != 429  # only retry quota/rate-limit errors
-    # Fallback: inspect the string representation for SDK versions that do
-    # not surface typed exceptions consistently.
-    msg = str(exc).lower()
-    retryable_patterns = (
-        "503", "service unavailable", "unavailable",
-        "429", "resource has been exhausted", "quota exceeded", "rate limit",
-    )
-    return not any(k in msg for k in retryable_patterns)
-
-
-def _log_gemini_backoff(details: dict) -> None:
-    logger.warning(
-        "Gemini transient error (attempt %d, %.1fs elapsed): %s — retrying in %.1fs",
-        details["tries"],
-        details["elapsed"],
-        details.get("exception"),
-        details["wait"],
-    )
 
 
 class GeminiChatImplementation:
@@ -202,3 +169,4 @@ class GeminiChatImplementation:
 
     async def aclose(self) -> None:
         await self.close()
+

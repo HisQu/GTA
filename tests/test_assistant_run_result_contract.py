@@ -99,5 +99,12 @@ class TestAssistantRunResultContract(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(completed_run.status, completed_run.get("status"))
 
 
+class TestRunResultDictCompatibility(unittest.TestCase):
+    def test_missing_dict_key_raises_keyerror(self) -> None:
+        run = RunResult(id="run-1", status="completed")
+        with self.assertRaises(KeyError):
+            _ = run["missing_key"]
+
+
 if __name__ == "__main__":
     unittest.main()

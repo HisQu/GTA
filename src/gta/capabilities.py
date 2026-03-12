@@ -4,7 +4,6 @@ import os
 from dataclasses import dataclass
 from typing import Literal, Optional
 
-from dotenv import load_dotenv
 from google import genai
 from openai import AsyncOpenAI
 
@@ -18,8 +17,6 @@ from gta.model_definitions import (
 
 CapabilitySource = Literal["live", "static", "unknown"]
 ProviderType = Literal["openai", "google"]
-
-load_dotenv()
 
 
 @dataclass(slots=True)
