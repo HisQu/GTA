@@ -9,10 +9,7 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
-from datetime import datetime
 from typing import Any, Optional, Union
-
-import dotenv
 
 from gta.model_definitions import (
     resolve_model_api,
@@ -20,6 +17,7 @@ from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
 )
 
+from gta.AssistantAPI.run_result import RunResult
 from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
 from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
 
@@ -31,9 +29,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Public facade --------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# Type Aliases
-OpenAIRun = Any # from openai.types.beta.threads.run import Run
-GeminiRunSim = dict[str, Any]
 AssistantObject = Any # from openai.types.beta.assistant import Assistant
 GeminiAssistantConfig = dict[str, Any]
 
@@ -53,7 +48,7 @@ class AssistantAPIClient:
         self.assistant_id: Optional[str] = assistant_id
         self.assistant_obj: Optional[Union[AssistantObject, GeminiAssistantConfig]] = None
         self.thread_id: Optional[str] = None
-        self.last_run_obj: Optional[Union[OpenAIRun, GeminiRunSim]] = None # Stores the actual run object/dict
+        self.last_run_obj: Optional[RunResult] = None
 
         # Implementation specific details
         self.impl: Union[OpenAIAssistantImplementation, GeminiAssistantImplementation]
@@ -188,7 +183,7 @@ class AssistantAPIClient:
         logger.info(f"Started new thread: '{self.thread_id}'")
         return self.thread_id # type: ignore
 
-    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> Union[str, None]:
+    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> str:
         if not self.thread_id:
             raise RuntimeError("No active thread. Call start_new_thread() or init_assistant() first.")
         if previous_conversation:
@@ -198,27 +193,21 @@ class AssistantAPIClient:
 
         logger.info(f"Starting run in thread '{self.thread_id}' with message: '{user_message[:50]}...'")
         self.last_run_obj = await self.impl.submit_message_to_assistant(user_message, self.thread_id)
-        
-        if self.api_type == "openai":
-            logger.info(f"OpenAI Run '{self.last_run_obj.id}' started with status '{self.last_run_obj.status}'.") # type: ignore
-            return self.last_run_obj.id # type: ignore
-        else: # Gemini (simulated run)
-            run_id = self.last_run_obj.get("id")
-            logger.info(f"Gemini interaction completed (simulated run ID: '{run_id}').")
-            return run_id # Simulated run ID
 
-    async def wait_for_run_completion(self) -> Any:
+        logger.info(f"Run '{self.last_run_obj.id}' started with status '{self.last_run_obj.status}'.")
+        return self.last_run_obj.id
+
+    async def wait_for_run_completion(self) -> RunResult:
         if not self.last_run_obj:
             raise ValueError("No run has been started to wait for.")
         
-        run_identifier = self.last_run_obj.id if self.api_type == "openai" else self.last_run_obj.get("id") # type: ignore
+        run_identifier = self.last_run_obj.id
         logger.info(f"Waiting for run '{run_identifier}' in thread '{self.thread_id}' to complete...")
         
         # Pass the specific run object and thread_id to the implementation's wait method
-        self.last_run_obj = await self.impl.wait_on_run(self.last_run_obj, self.thread_id) # type: ignore
+        self.last_run_obj = await self.impl.wait_on_run(self.last_run_obj, self.thread_id)
         
-        status = self.last_run_obj.status if self.api_type == "openai" else self.last_run_obj.get("status") # type: ignore
-        logger.info(f"Run '{run_identifier}' finished with status: '{status}'.")
+        logger.info(f"Run '{run_identifier}' finished with status: '{self.last_run_obj.status}'.")
         return self.last_run_obj
 
     async def get_latest_response(self) -> Optional[str]:
