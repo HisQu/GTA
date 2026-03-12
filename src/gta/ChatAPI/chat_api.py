@@ -33,7 +33,24 @@ class ChatAPIClient:
     where event loops are closed after each test.
     """
 
-    def __init__(self, model: str, prompt: str = "") -> None:
+    def __init__(
+        self,
+        model: str,
+        prompt: str = "",
+        *,
+        max_retries: int = 5,
+        retry_max_wait: float = 60.0,
+    ) -> None:
+        """
+        Parameters
+        ----------
+        max_retries:
+            Maximum total number of attempts (initial attempt + retries) for
+            transient API errors (503, 429, connection errors).
+            E.g. ``5`` means 1 initial call and up to 4 automatic retries.
+        retry_max_wait:
+            Maximum seconds to wait between consecutive retry attempts.
+        """
         load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
         self.model_name, self.api_type = resolve_model_api(model)
@@ -46,14 +63,23 @@ class ChatAPIClient:
             if not key:
                 raise EnvironmentError(f"{OPENAI_API_KEY_ENV} not set")
             self.impl: OpenAIChatImplementation | GeminiChatImplementation = OpenAIChatImplementation(
-                api_key=key, model_name=self.model_name, prompt=prompt
+                api_key=key,
+                model_name=self.model_name,
+                prompt=prompt,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
+                auto_close=False,
             )
         else:
             key = os.getenv(GOOGLE_API_KEY_ENV)
             if not key:
                 raise EnvironmentError(f"{GOOGLE_API_KEY_ENV} not set")
             self.impl = GeminiChatImplementation(
-                api_key=key, model_name=self.model_name, prompt=prompt
+                api_key=key,
+                model_name=self.model_name,
+                prompt=prompt,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
             )
 
     # ------------------------------------------------------------------

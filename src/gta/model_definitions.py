@@ -11,7 +11,13 @@ _OPENAI_MODELS_FULL: dict[str, str] = {
     "o3-mini": "o3-mini",               # High-speed reasoning. Cost-effective for logic.
     "gpt-4o": "gpt-4o",                 # Reliable previous-gen flagship. Balanced performance.
 
-    # --- GPT-5 Family (Latest 5.2 Series - Dec 2025) ---
+    # --- GPT-5 Family ---
+    # Newest stable generation.
+    "gpt-5.4": "gpt-5.4",
+    "gpt-5.4-pro": "gpt-5.4-pro",
+    "gpt-5.3-chat-latest": "gpt-5.3-chat-latest",
+
+    # --- GPT-5 Family (5.2 Series) ---
     # The "Unified System": Combines smart fast response, deep reasoning (Thinking), 
     # and a real-time router.
     
@@ -37,6 +43,8 @@ _OPENAI_MODELS_FULL: dict[str, str] = {
     # --- GPT-5 Specialized ---
     # Coding specialist. Optimized for software development & technical docs.
     # Accessible via Codex CLI workflows.
+    "gpt-5.3-codex": "gpt-5.3-codex",
+    "gpt-5.2-codex": "gpt-5.2-codex",
     "gpt-5.1-codex": "gpt-5.1-codex",
     
     # --- GPT-5 Efficiency ---
@@ -53,19 +61,18 @@ _OPENAI_MODELS_FULL: dict[str, str] = {
 _GEMINI_MODELS_FULL: dict[str, str] = {
     # --- Gemini 3 Family (Preview - Jan 2025 Knowledge Cutoff) ---
     
-    # Gemini 3 Pro
-    # Context: 1M Input / 64k Output. 
-    # Cost: $2.00/1M (<200k), $4.00/1M (>200k) Input | $12.00/1M Output.
-    # Capabilities: Agentic workflows, autonomous coding, complex multimodal reasoning.
-    # Settings: Default temp 1.0. Supports thinking_level="high" (dynamic).
-    "gemini-3-pro-preview": "models/gemini-3-pro-preview",
-
     # Gemini 3 Flash
     # Context: 1M Input / 64k Output.
     # Cost: $0.50/1M Input | $3.00/1M Output.
     # Capabilities: Pro-level intelligence at high speed. 
     # Settings: Supports thinking_level="minimal" for lowest latency.
     "gemini-3-flash-preview": "models/gemini-3-flash-preview",
+
+    # Gemini 3.1 Pro Preview
+    "gemini-3.1-pro-preview": "models/gemini-3.1-pro-preview",
+
+    # Gemini 3.1 Flash-Lite Preview
+    "gemini-3.1-flash-lite-preview": "models/gemini-3.1-flash-lite-preview",
 
     # Gemini 3 Pro Image (Nano Banana Pro)
     # Context: 65k Input / 32k Output.
@@ -76,6 +83,12 @@ _GEMINI_MODELS_FULL: dict[str, str] = {
     # --- Legacy Gemini 2.5 ---
     "gemini-2.5-flash": "models/gemini-2.5-flash",
     "gemini-2.5-pro": "models/gemini-2.5-pro",
+    "gemini-2.5-flash-lite": "models/gemini-2.5-flash-lite",
+
+    # --- Rolling "latest" endpoints ---
+    "gemini-pro-latest": "models/gemini-pro-latest",
+    "gemini-flash-latest": "models/gemini-flash-latest",
+    "gemini-flash-lite-latest": "models/gemini-flash-lite-latest",
 }
 
 # -----------------------------------------------------------------------------
@@ -84,11 +97,11 @@ _GEMINI_MODELS_FULL: dict[str, str] = {
 # -----------------------------------------------------------------------------
 _SHORT_TO_FULL_OPENAI: dict[str, str] = {
     # GPT-5 Aliases
-    "gpt5-pro": "gpt-5.2-pro",
-    "gpt5": "gpt-5.2",
-    "gpt5-latest": "gpt-5.2-chat-latest",
+    "gpt5-pro": "gpt-5.4-pro",
+    "gpt5": "gpt-5.4",
+    "gpt5-latest": "gpt-5.4",
     
-    "codex": "gpt-5.1-codex",
+    "codex": "gpt-5.3-codex",
     
     "gpt5-mini": "gpt-5-mini",
     "gpt5-nano": "gpt-5-nano",
@@ -101,11 +114,14 @@ _SHORT_TO_FULL_OPENAI: dict[str, str] = {
 _SHORT_TO_FULL_GEMINI: dict[str, str] = {
     # Exact versions requested in tests
     "gemini-3.0-flash": "models/gemini-3-flash-preview",
-    "gemini-3.0-pro": "models/gemini-3-pro-preview",
+    "gemini-3.1-pro": "models/gemini-3.1-pro-preview",
+    "gemini-3.1-flash-light": "models/gemini-3.1-flash-lite-preview",
+    "gemini-3.1-flash-lite": "models/gemini-3.1-flash-lite-preview",
 
-    # Defaults now point to Gemini 3
-    "gemini-pro": "models/gemini-3-pro-preview",
-    "gemini-flash": "models/gemini-3-flash-preview",
+    # Defaults point to rolling latest endpoints for easier upgrades.
+    "gemini-pro": "models/gemini-pro-latest",
+    "gemini-flash": "models/gemini-flash-latest",
+    "gemini-flash-light": "models/gemini-flash-lite-latest",
     "gemini-image": "models/gemini-3-pro-image-preview",
     "nano-banana": "models/gemini-3-pro-image-preview", 
     

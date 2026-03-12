@@ -14,6 +14,13 @@ class RunResult:
     usage: Optional[Any] = None
     output: Optional[Any] = None
 
+    def __getitem__(self, key: str) -> Any:
+        """Backward-compatible dict-style access (e.g. run["status"])."""
+        try:
+            return getattr(self, key)
+        except AttributeError:
+            raise KeyError(key) from None
+
     def get(self, key: str, default: Any = None) -> Any:
         """
         Dict-like compatibility accessor.

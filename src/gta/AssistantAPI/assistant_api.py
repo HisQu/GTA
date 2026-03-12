@@ -16,6 +16,12 @@ from gta.model_definitions import (
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
 )
+from gta.capabilities import (
+    ModelCapabilities,
+    get_model_capabilities as _get_model_capabilities,
+    list_registered_model_capabilities as _list_registered_model_capabilities,
+    list_available_models as _list_available_models,
+)
 
 from gta.AssistantAPI.run_result import RunResult
 from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
@@ -40,7 +46,24 @@ class AssistantAPIClient:
     # Construction ---------------------------------------------------------
     # ---------------------------------------------------------------------
 
-    def __init__(self, model_name_for_creation: str, assistant_id: Optional[str] = None):
+    def __init__(
+        self,
+        model_name_for_creation: str,
+        assistant_id: Optional[str] = None,
+        *,
+        max_retries: int = 3,
+        retry_max_wait: float = 60.0,
+    ):
+        """
+        Parameters
+        ----------
+        max_retries:
+            Maximum total number of attempts (initial attempt + retries) for
+            transient API errors (503, 429, connection errors).
+            E.g. ``3`` means 1 initial call and up to 2 automatic retries.
+        retry_max_wait:
+            Maximum seconds to wait between consecutive retry attempts.
+        """
         self.initial_model_name = model_name_for_creation
         self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation)
         logger.info(f"AssistantAPIClient initialising for {self.api_type} with model '{self.resolved_model_name}' (user specified: '{model_name_for_creation}')")
@@ -57,7 +80,12 @@ class AssistantAPIClient:
             api_key = os.getenv(OPENAI_API_KEY_ENV)
             if not api_key:
                 raise EnvironmentError(f"Environment variable {OPENAI_API_KEY_ENV} not set for OpenAI.")
-            self.impl = OpenAIAssistantImplementation(api_key=api_key, assistant_id=self.assistant_id)
+            self.impl = OpenAIAssistantImplementation(
+                api_key=api_key,
+                assistant_id=self.assistant_id,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
+            )
         elif self.api_type == "google":
             api_key = os.getenv(GOOGLE_API_KEY_ENV)
             if not api_key:
@@ -77,8 +105,13 @@ class AssistantAPIClient:
                  # Could try to find a pro, but primary fallback is Pro -> Flash
 
             self.impl = GeminiAssistantImplementation(
-                api_key=api_key, model_name=self.resolved_model_name, assistant_id=self.assistant_id,
-                pro_model_name=pro_model_name, flash_model_name=flash_model_name
+                api_key=api_key,
+                model_name=self.resolved_model_name,
+                assistant_id=self.assistant_id,
+                pro_model_name=pro_model_name,
+                flash_model_name=flash_model_name,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
             )
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.resolved_model_name}'.")
@@ -310,6 +343,27 @@ class AssistantAPIClient:
             logger.info(f"Conversation for thread '{self.thread_id}' attempted to be saved by implementation in '{output_dir}'.")
         except Exception as e:
             logger.error(f"Error during save_conversation_log for thread '{self.thread_id}': {e}")
+
+    async def get_model_capabilities(
+        self,
+        model_name: Optional[str] = None,
+        *,
+        prefer_live: bool = True,
+    ) -> ModelCapabilities:
+        target = model_name or self.initial_model_name
+        return await _get_model_capabilities(target, prefer_live=prefer_live)
+
+    async def list_registered_model_capabilities(
+        self,
+        *,
+        prefer_live: bool = True,
+    ) -> list[ModelCapabilities]:
+        return await _list_registered_model_capabilities(prefer_live=prefer_live)
+
+    async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:
+        if provider not in (None, "openai", "google"):
+            raise ValueError("provider must be one of: None, 'openai', 'google'")
+        return await _list_available_models(provider=provider)
 
 
 # ---------------------------------------------------------------------------

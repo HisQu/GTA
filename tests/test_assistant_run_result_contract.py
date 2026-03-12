@@ -23,9 +23,17 @@ from gta.AssistantAPI.run_result import RunResult  # noqa: E402
 
 
 class _FakeOpenAIImpl:
-    def __init__(self, api_key: str, assistant_id: str | None = None):
+    def __init__(
+        self,
+        api_key: str,
+        assistant_id: str | None = None,
+        max_retries: int = 3,
+        retry_max_wait: float = 60.0,
+    ):
         self.api_key = api_key
         self.assistant_id = assistant_id
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
         self.thread_id = None
 
     async def submit_message_to_assistant(self, text: str, thread_id: str | None = None) -> RunResult:
@@ -49,10 +57,14 @@ class _FakeGeminiImpl:
         assistant_id: str | None = None,
         pro_model_name: str | None = None,
         flash_model_name: str | None = None,
+        max_retries: int = 3,
+        retry_max_wait: float = 60.0,
     ):
         self.api_key = api_key
         self.model_name = model_name
         self.assistant_id = assistant_id
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
         self.thread_id = None
 
     async def submit_message_to_assistant(self, text: str, thread_id: str | None = None) -> RunResult:
@@ -85,6 +97,13 @@ class TestAssistantRunResultContract(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(hasattr(completed_run, "id"))
                 self.assertTrue(hasattr(completed_run, "status"))
                 self.assertEqual(completed_run.status, completed_run.get("status"))
+
+
+class TestRunResultDictCompatibility(unittest.TestCase):
+    def test_missing_dict_key_raises_keyerror(self) -> None:
+        run = RunResult(id="run-1", status="completed")
+        with self.assertRaises(KeyError):
+            _ = run["missing_key"]
 
 
 if __name__ == "__main__":

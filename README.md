@@ -8,6 +8,7 @@ GTA ist modernisiert, um als installierbares Python-Paket (via `pyproject.toml`)
 
 -   **Dual Provider Support**: Einheitliche Schnittstelle für OpenAI (z. B. GPT-5.2, GPT-4o) und Google Gemini (z. B. Gemini 3.0 Pro/Flash).
 -   **Modernste APIs**: Nutzt die neue **OpenAI Responses API** (für effizientes Caching und State-Management) und das **Google GenAI SDK v1.0**.
+-   **Robuste Retry-Logik**: Automatische Wiederholung bei transienten Fehlern (503, 429, Netzwerkprobleme) mit exponentiellem Backoff, konfigurierbar über `max_retries` und `retry_max_wait`.
 -   **OpenAI Assistant Funktionalität**: Lokale Verwaltung von "Virtuellen Assistenten" (Systemanweisungen, Tools, Dateien), die mit der neuen stateless API kompatibel sind.
 -   **Gemini Integration**: Volle Unterstützung für Gemini 3 Features (Reasoning, Flash Speed).
 -   **Chat-Funktionalität**: Direkte Chat-Interaktionen mit Modellen beider Anbieter.
@@ -99,6 +100,56 @@ print(antwort)
 
 # Aufräumen (Verbindungen schließen)
 await client.cleanup_client()
+```
+
+### Retry-Konfiguration
+
+Beide Clients (Chat und Assistant) enthalten eine eingebaute, automatische Retry-Logik für transiente API-Fehler (503 Service Unavailable, 429 Rate-Limit / Resource Exhausted, Netzwerkfehler). Diese Logik ist über Konstruktor-Parameter konfigurierbar.
+
+| Parameter | Typ | Standard | Beschreibung |
+| :--- | :--- | :--- | :--- |
+| `max_retries` | `int` | Chat: `5`, Assistant: `3` | Maximale Gesamtzahl der Versuche (erster Versuch + Wiederholungen). `5` bedeutet: 1 Erstversuch + bis zu 4 Wiederholungen. |
+| `retry_max_wait` | `float` | `60.0` | Maximale Wartezeit in Sekunden zwischen zwei Versuchen. |
+
+**Retry-Verhalten nach Fehlertyp:**
+
+| Fehler | Retry? |
+| :--- | :--- |
+| `503 Service Unavailable` | ✅ Ja (exponential backoff) |
+| `429 Rate Limit / Resource Exhausted` | ✅ Ja (exponential backoff) |
+| Netzwerkfehler / Connection Error | ✅ Ja |
+| `401 Unauthorized` (ungültiger API Key) | ❌ Nein |
+| `400 Bad Request` | ❌ Nein |
+
+**Beispiele:**
+
+```python
+from gta.ChatAPI.chat_api import ChatAPIClient
+
+# Aggressivere Retry-Konfiguration für instabile Netzwerkumgebungen
+client = ChatAPIClient(
+    model="gemini-flash",
+    max_retries=8,       # Bis zu 8 Versuche insgesamt
+    retry_max_wait=120.0 # Maximal 2 Minuten zwischen Versuchen
+)
+
+# Schnell aufgeben (z.B. für interaktive Anwendungen)
+client_fast = ChatAPIClient(
+    model="gpt4o",
+    max_retries=2,       # Nur 1 Wiederholung
+    retry_max_wait=5.0   # Maximal 5 Sekunden warten
+)
+```
+
+```python
+from gta.AssistantAPI.assistant_api import AssistantAPIClient
+
+# Robuste Konfiguration für lang laufende Batch-Prozesse
+client = AssistantAPIClient(
+    model_name_for_creation="gemini-pro",
+    max_retries=5,
+    retry_max_wait=90.0
+)
 ```
 
 ## Logging
