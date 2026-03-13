@@ -96,10 +96,24 @@ class AssistantAPIClient:
             if "pro" in self.resolved_model_name.lower():
                 pro_model_name = self.resolved_model_name
                 try: # Heuristic to find corresponding flash model
-                    flash_short_name = model_name_for_creation.lower().replace("pro", "flash")
-                    flash_model_name, _ = resolve_model_api(flash_short_name)
+                    # Always target provider-rolling latest Flash for Pro fallback.
+                    # This keeps fallback aligned to the newest Flash generation.
+                    flash_model_name, _ = resolve_model_api("gemini-flash")
                 except ValueError:
-                    logger.warning(f"Could not auto-determine Flash model for Pro '{model_name_for_creation}'. Fallback might be limited.")
+                    logger.warning(
+                        "Could not resolve rolling Flash fallback for Pro '%s'. "
+                        "Falling back to same-family name conversion.",
+                        model_name_for_creation,
+                    )
+                    try:
+                        flash_short_name = model_name_for_creation.lower().replace("pro", "flash")
+                        flash_model_name, _ = resolve_model_api(flash_short_name)
+                    except ValueError:
+                        logger.warning(
+                            "Could not auto-determine same-family Flash model for Pro '%s'. "
+                            "Fallback might be limited.",
+                            model_name_for_creation,
+                        )
             elif "flash" in self.resolved_model_name.lower():
                  flash_model_name = self.resolved_model_name
                  # Could try to find a pro, but primary fallback is Pro -> Flash
