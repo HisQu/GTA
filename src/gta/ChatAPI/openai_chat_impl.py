@@ -34,6 +34,8 @@ class OpenAIChatImplementation:
         model_name: str,
         prompt: str = "",
         *,
+        base_url: Optional[str] = None,
+        client_max_retries: int | None = None,
         auto_close: bool = True,
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
@@ -50,7 +52,12 @@ class OpenAIChatImplementation:
         retry_max_wait:
             Maximum seconds to wait between consecutive retry attempts.
         """
-        self.client: Optional[AsyncOpenAI] = AsyncOpenAI(api_key=api_key)
+        client_kwargs: dict[str, Any] = {"api_key": api_key}
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        if client_max_retries is not None:
+            client_kwargs["max_retries"] = client_max_retries
+        self.client: Optional[AsyncOpenAI] = AsyncOpenAI(**client_kwargs)
         self.model_name = model_name
         self.system_prompt = prompt
         self.history: list[dict[str, Any]] = []

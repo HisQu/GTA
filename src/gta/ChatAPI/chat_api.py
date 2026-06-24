@@ -10,6 +10,8 @@ from gta.model_definitions import (
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
+    get_kisski_api_key,
+    get_kisski_base_url,
 )
 from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
 from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
@@ -70,7 +72,7 @@ class ChatAPIClient:
                 retry_max_wait=retry_max_wait,
                 auto_close=False,
             )
-        else:
+        elif self.api_type == "google":
             key = os.getenv(GOOGLE_API_KEY_ENV)
             if not key:
                 raise EnvironmentError(f"{GOOGLE_API_KEY_ENV} not set")
@@ -81,6 +83,22 @@ class ChatAPIClient:
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
+        elif self.api_type == "kisski":
+            key = get_kisski_api_key()
+            if not key:
+                raise EnvironmentError("KISSKI_API_KEY or HAIU_OPENAI_API_KEY not set")
+            self.impl = OpenAIChatImplementation(
+                api_key=key,
+                model_name=self.model_name,
+                prompt=prompt,
+                base_url=get_kisski_base_url(),
+                client_max_retries=0,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
+                auto_close=False,
+            )
+        else:
+            raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.model_name}'.")
 
     # ------------------------------------------------------------------
     # Context manager (recommended)

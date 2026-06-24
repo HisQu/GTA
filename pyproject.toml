@@ -21,6 +21,11 @@ dependencies = [
     "google-genai>=1.0.0",
 ]
 
+[project.optional-dependencies]
+kisski = [
+    "haiu @ git+https://github.com/HisQu/haiu.git@refactor/typed_settings",
+]
+
 [project.urls]
 Repository = "https://gitlab.com/mephisto-jena/gta.git"
 

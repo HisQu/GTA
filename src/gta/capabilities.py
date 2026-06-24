@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 from dataclasses import dataclass
 from typing import Literal, Optional
@@ -12,12 +13,15 @@ from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
     _GEMINI_MODELS_FULL,
+    _KISSKI_MODELS_FULL,
     _OPENAI_MODELS_FULL,
+    get_kisski_api_key,
+    get_kisski_base_url,
     resolve_model_api,
 )
 
 CapabilitySource = Literal["live", "static", "unknown"]
-ProviderType = Literal["openai", "google"]
+ProviderType = Literal["openai", "google", "kisski"]
 
 
 @dataclass(slots=True)
@@ -98,6 +102,52 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
         return None
 
 
+def _fetch_haiu_kisski_capabilities(
+    model_name: str,
+    source: CapabilitySource = "static",
+) -> Optional[ModelCapabilities]:
+    try:
+        llm_specs = importlib.import_module("haiu.llm_specs")
+        llm_spec = getattr(llm_specs, "llm_spec")
+        spec = llm_spec(model_name)
+    except Exception:
+        return None
+
+    return ModelCapabilities(
+        model_name=model_name,
+        provider="kisski",
+        context_window_tokens=getattr(spec, "context_token_limit", None),
+        max_output_tokens=getattr(spec, "max_tokens", None),
+        supports_tools=False,
+        source=source,
+    )
+
+
+async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
+    api_key = get_kisski_api_key()
+    if not api_key:
+        return None
+
+    client = AsyncOpenAI(api_key=api_key, base_url=get_kisski_base_url(), max_retries=0)
+    try:
+        models = await client.models.list()
+        ids = {m.id for m in models.data}
+        if model_name not in ids:
+            return None
+        return _fetch_haiu_kisski_capabilities(model_name, source="live") or ModelCapabilities(
+            model_name=model_name,
+            provider="kisski",
+            context_window_tokens=None,
+            max_output_tokens=None,
+            supports_tools=False,
+            source="live",
+        )
+    except Exception:
+        return None
+    finally:
+        await client.close()
+
+
 async def get_model_capabilities(
     model_name: str,
     *,
@@ -109,6 +159,16 @@ async def get_model_capabilities(
         live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
         if live_caps:
             return live_caps
+
+    if provider == "kisski" and prefer_live:
+        live_caps = await _fetch_kisski_live_capabilities(resolved_model_name)
+        if live_caps:
+            return live_caps
+
+    if provider == "kisski":
+        haiu_caps = _fetch_haiu_kisski_capabilities(resolved_model_name)
+        if haiu_caps:
+            return haiu_caps
 
     static_raw = _STATIC_CAPABILITIES.get(resolved_model_name)
     if static_raw is not None:
@@ -128,7 +188,7 @@ async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
 ) -> list[ModelCapabilities]:
-    all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values()]))
+    all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values(), *_KISSKI_MODELS_FULL.values()]))
     return await asyncio.gather(
         *(get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models)
     )
@@ -142,9 +202,9 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if provider:
         providers = [provider]
     else:
-        providers = ["openai", "google"]
+        providers = ["openai", "google", "kisski"]
 
-    result: dict[ProviderType, list[str]] = {"openai": [], "google": []}
+    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
 
     if "openai" in providers:
         openai_key = os.getenv(OPENAI_API_KEY_ENV)
@@ -176,5 +236,15 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 return sorted(set(ids))
 
             result["google"] = await asyncio.to_thread(_list_google_generate_models)
+
+    if "kisski" in providers:
+        kisski_key = get_kisski_api_key()
+        if kisski_key:
+            client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
+            try:
+                models = await client.models.list()
+                result["kisski"] = sorted({m.id for m in models.data})
+            finally:
+                await client.close()
 
     return result
