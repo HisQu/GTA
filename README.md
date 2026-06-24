@@ -47,6 +47,12 @@ Dies ist der empfohlene Weg. Es installiert das Paket `gta` im "Editable"-Modus,
 pip install -e .
 ```
 
+Für Entwicklung und Tests:
+
+```bash
+pip install -e ".[test]"
+```
+
 Für KISSKI mit Haiu-Modellmetadaten:
 
 ```bash
@@ -201,6 +207,7 @@ Das Projekt enthält eine umfassende Test-Suite, die den gesamten Lebenszyklus (
 
 **Tests ausführen:**
 ```bash
+pip install -e ".[test]"
 python -m unittest tests/test_gta_clients.py
 ```
 
