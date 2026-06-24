@@ -12,6 +12,7 @@ from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     get_kisski_api_key,
     get_kisski_base_url,
+    get_kisski_timeout_seconds,
 )
 from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
 from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
@@ -92,6 +93,7 @@ class ChatAPIClient:
                 model_name=self.model_name,
                 prompt=prompt,
                 base_url=get_kisski_base_url(),
+                timeout=get_kisski_timeout_seconds(),
                 client_max_retries=0,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,

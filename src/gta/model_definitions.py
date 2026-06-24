@@ -5,9 +5,11 @@ OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
 KISSKI_API_KEY_ENV = "KISSKI_API_KEY"
 KISSKI_BASE_URL_ENV = "KISSKI_BASE_URL"
+KISSKI_TIMEOUT_ENV = "KISSKI_TIMEOUT_SECONDS"
 HAIU_OPENAI_API_KEY_ENV = "HAIU_OPENAI_API_KEY"
 HAIU_OPENAI_BASE_URL_ENV = "HAIU_OPENAI_BASE_URL"
 DEFAULT_KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
+DEFAULT_KISSKI_TIMEOUT_SECONDS = 180.0
 
 
 def get_kisski_api_key() -> str | None:
@@ -18,6 +20,18 @@ def get_kisski_api_key() -> str | None:
 def get_kisski_base_url() -> str:
     """Return the KISSKI base URL, accepting Haiu/DMW env names as fallback."""
     return os.getenv(KISSKI_BASE_URL_ENV) or os.getenv(HAIU_OPENAI_BASE_URL_ENV) or DEFAULT_KISSKI_BASE_URL
+
+
+def get_kisski_timeout_seconds() -> float:
+    """Return the KISSKI request timeout in seconds."""
+    raw_value = os.getenv(KISSKI_TIMEOUT_ENV, "").strip()
+    if not raw_value:
+        return DEFAULT_KISSKI_TIMEOUT_SECONDS
+    try:
+        timeout = float(raw_value)
+    except ValueError:
+        return DEFAULT_KISSKI_TIMEOUT_SECONDS
+    return timeout if timeout > 0 else DEFAULT_KISSKI_TIMEOUT_SECONDS
 
 # -----------------------------------------------------------------------------
 # FULL MODEL IDs (Official API Identifiers)

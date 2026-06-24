@@ -7,12 +7,23 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import backoff
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
 
 logger = logging.getLogger(__name__)
 
 # All transient OpenAI errors worth retrying automatically.
-_OPENAI_RETRYABLE = (RateLimitError, InternalServerError, APIConnectionError)
+_OPENAI_RETRYABLE = (
+    RateLimitError,
+    InternalServerError,
+    APIConnectionError,
+    APITimeoutError,
+)
 
 
 def _log_openai_backoff(details: dict) -> None:
@@ -36,6 +47,7 @@ class OpenAIChatImplementation:
         *,
         base_url: Optional[str] = None,
         client_max_retries: int | None = None,
+        timeout: float | None = None,
         auto_close: bool = True,
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
@@ -57,6 +69,8 @@ class OpenAIChatImplementation:
             client_kwargs["base_url"] = base_url
         if client_max_retries is not None:
             client_kwargs["max_retries"] = client_max_retries
+        if timeout is not None:
+            client_kwargs["timeout"] = timeout
         self.client: Optional[AsyncOpenAI] = AsyncOpenAI(**client_kwargs)
         self.model_name = model_name
         self.system_prompt = prompt

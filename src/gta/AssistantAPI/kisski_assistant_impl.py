@@ -8,13 +8,25 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import backoff
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
 
 from gta.AssistantAPI.run_result import RunResult
+from gta.model_definitions import get_kisski_timeout_seconds
 
 logger = logging.getLogger(__name__)
 
-_KISSKI_RETRYABLE = (RateLimitError, InternalServerError, APIConnectionError)
+_KISSKI_RETRYABLE = (
+    RateLimitError,
+    InternalServerError,
+    APIConnectionError,
+    APITimeoutError,
+)
 
 
 def _log_kisski_backoff(details: dict) -> None:
@@ -45,7 +57,12 @@ class KisskiAssistantImplementation:
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ) -> None:
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0)
+        self.client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+            timeout=get_kisski_timeout_seconds(),
+        )
         self.initial_model_name = model_name
         self.current_model_name = model_name
         self.local_assistant_id = assistant_id or f"local_kisski_asst_{uuid.uuid4().hex}"
