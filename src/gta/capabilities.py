@@ -20,7 +20,7 @@ from gta.model_definitions import (
     resolve_model_api,
 )
 
-CapabilitySource = Literal["live", "static", "unknown"]
+CapabilitySource = Literal["live", "haiu", "static", "unknown"]
 ProviderType = Literal["openai", "google", "kisski"]
 
 
@@ -63,21 +63,21 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "models/gemini-flash-lite-latest": (1_048_576, 65_536, True),
     "models/gemini-3-pro-image-preview": (131_072, 32_768, False),
     # KISSKI exposes OpenAI-compatible model IDs, but its models endpoint does
-    # not publish token limits. These GTA-owned static fallbacks keep downstream
-    # prompt builders from inventing model metadata when haiu specs are absent.
-    "mistral-large-3-675b-instruct-2512": (262_144, 65_536, False),
-    "devstral-2-123b-instruct-2512": (262_144, 65_536, False),
-    "glm-4.7": (262_144, 65_536, False),
-    "gpt-oss-120b": (262_144, 65_536, False),
-    "gemma-4-31b-it": (262_144, 65_536, False),
-    "gemma-3-27b-it": (262_144, 65_536, False),
-    "meta-llama-3.1-8b-instruct": (262_144, 65_536, False),
-    "qwen3.6-35b-a3b": (262_144, 65_536, False),
-    "qwen3.5-397b-a17b": (262_144, 65_536, False),
-    "qwen3.5-122b-a10b": (262_144, 65_536, False),
-    "qwen3.5-27b": (262_144, 65_536, False),
-    "qwen3-30b-a3b-instruct-2507": (262_144, 65_536, False),
-    "qwen3-coder-30b-a3b-instruct": (262_144, 65_536, False),
+    # not publish token limits. Per-model limits come from haiu when available;
+    # static fallback only records the registered model and tool support.
+    "mistral-large-3-675b-instruct-2512": (None, None, False),
+    "devstral-2-123b-instruct-2512": (None, None, False),
+    "glm-4.7": (None, None, False),
+    "gpt-oss-120b": (None, None, False),
+    "gemma-4-31b-it": (None, None, False),
+    "gemma-3-27b-it": (None, None, False),
+    "meta-llama-3.1-8b-instruct": (None, None, False),
+    "qwen3.6-35b-a3b": (None, None, False),
+    "qwen3.5-397b-a17b": (None, None, False),
+    "qwen3.5-122b-a10b": (None, None, False),
+    "qwen3.5-27b": (None, None, False),
+    "qwen3-30b-a3b-instruct-2507": (None, None, False),
+    "qwen3-coder-30b-a3b-instruct": (None, None, False),
 }
 
 
@@ -120,7 +120,7 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
 
 def _fetch_haiu_kisski_capabilities(
     model_name: str,
-    source: CapabilitySource = "static",
+    source: CapabilitySource = "haiu",
 ) -> Optional[ModelCapabilities]:
     try:
         llm_specs = importlib.import_module("haiu.llm_specs")

@@ -83,7 +83,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["openai"], ["gpt-5.4", "o3-mini"])
         fake_openai_client.close.assert_awaited_once()
 
-    async def test_kisski_static_capability_fallback(self) -> None:
+    async def test_kisski_haiu_capability_fallback(self) -> None:
         env = dict(os.environ)
         env.pop("KISSKI_API_KEY", None)
         fake_haiu_specs = MagicMock()
@@ -96,7 +96,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)
         self.assertEqual(caps.max_output_tokens, 25_600)
-        self.assertEqual(caps.source, "static")
+        self.assertEqual(caps.source, "haiu")
         fake_haiu_specs.llm_spec.assert_called_once_with("qwen3.6-35b-a3b")
 
     async def test_kisski_haiu_registry_static_capabilities(self) -> None:
@@ -109,6 +109,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)
         self.assertEqual(caps.max_output_tokens, 65_536)
+        self.assertEqual(caps.source, "haiu")
         fake_haiu_specs.llm_spec.assert_called_once_with("qwen3-coder-30b-a3b-instruct")
 
     async def test_kisski_registered_models_have_gta_static_capability_fallback(self) -> None:
@@ -116,8 +117,8 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
             caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=False)
 
         self.assertEqual(caps.provider, "kisski")
-        self.assertEqual(caps.context_window_tokens, 262_144)
-        self.assertEqual(caps.max_output_tokens, 65_536)
+        self.assertIsNone(caps.context_window_tokens)
+        self.assertIsNone(caps.max_output_tokens)
         self.assertEqual(caps.supports_tools, False)
         self.assertEqual(caps.source, "static")
 
