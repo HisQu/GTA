@@ -12,6 +12,7 @@ from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     get_kisski_api_key,
     get_kisski_base_url,
+    get_kisski_chat_completion_params,
     get_kisski_timeout_seconds,
 )
 from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
@@ -98,6 +99,7 @@ class ChatAPIClient:
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
                 auto_close=False,
+                completion_params=get_kisski_chat_completion_params(self.model_name),
             )
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.model_name}'.")

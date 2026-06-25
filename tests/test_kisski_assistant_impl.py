@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -93,6 +94,31 @@ class TestKisskiChatFacade(unittest.TestCase):
         self.assertEqual(str(openai_ctor.call_args.kwargs["base_url"]), "https://haiu.example/v1")
         self.assertEqual(openai_ctor.call_args.kwargs["max_retries"], 0)
 
+    def test_chat_client_passes_kisski_generation_params(self) -> None:
+        fake_response = MagicMock()
+        fake_response.choices = [MagicMock(message=MagicMock(content="pong"))]
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = AsyncMock(return_value=fake_response)
+        fake_client.close = AsyncMock()
+        env = {
+            "KISSKI_API_KEY": "test-kisski-key",
+            "KISSKI_TEMPERATURE": "0.2",
+            "KISSKI_TOP_P": "0.9",
+            "KISSKI_MAX_TOKENS": "1234",
+        }
+
+        with patch.dict(os.environ, env, clear=True), patch(
+            "gta.ChatAPI.openai_chat_impl.AsyncOpenAI",
+            return_value=fake_client,
+        ):
+            client = ChatAPIClient(model="kisski")
+            asyncio.run(client.impl.send_message("ping"))
+
+        call_kwargs = fake_client.chat.completions.create.call_args.kwargs
+        self.assertEqual(call_kwargs["temperature"], 0.2)
+        self.assertEqual(call_kwargs["top_p"], 0.9)
+        self.assertEqual(call_kwargs["max_tokens"], 1234)
+
 
 class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
     async def test_submit_message_uses_chat_completions_and_records_history(self) -> None:
@@ -127,7 +153,40 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
                 {"role": "user", "content": "Say hello in French."},
             ],
         )
+        self.assertEqual(call_kwargs["temperature"], 0.0)
         self.assertEqual([m["role"] for m in impl.history[thread_id]], ["user", "assistant"])
+
+    async def test_submit_message_uses_kisski_generation_param_overrides(self) -> None:
+        fake_response = MagicMock()
+        fake_response.id = "chatcmpl-2"
+        fake_response.model = "qwen3.5-397b-a17b"
+        fake_response.usage = {"total_tokens": 9}
+        fake_response.choices = [MagicMock(message=MagicMock(content="Bonjour"))]
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = AsyncMock(return_value=fake_response)
+        fake_client.close = AsyncMock()
+        env = {
+            "KISSKI_TEMPERATURE": "0.1",
+            "KISSKI_TOP_P": "0.8",
+            "KISSKI_MAX_TOKENS": "2048",
+        }
+
+        with patch.dict(os.environ, env, clear=True), patch(
+            "gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI",
+            return_value=fake_client,
+        ):
+            impl = KisskiAssistantImplementation(
+                api_key="key",
+                model_name="qwen3.5-397b-a17b",
+                base_url="https://example.test/v1",
+            )
+            _, thread_id = await impl.create_assistant("Test", "Answer briefly.", impl.current_model_name)
+            await impl.submit_message_to_assistant("Say hello in French.", thread_id)
+
+        call_kwargs = fake_client.chat.completions.create.call_args.kwargs
+        self.assertEqual(call_kwargs["temperature"], 0.1)
+        self.assertEqual(call_kwargs["top_p"], 0.8)
+        self.assertEqual(call_kwargs["max_tokens"], 2048)
 
 
 if __name__ == "__main__":

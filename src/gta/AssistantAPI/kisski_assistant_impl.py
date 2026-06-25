@@ -17,7 +17,10 @@ from openai import (
 )
 
 from gta.AssistantAPI.run_result import RunResult
-from gta.model_definitions import get_kisski_timeout_seconds
+from gta.model_definitions import (
+    get_kisski_chat_completion_params,
+    get_kisski_timeout_seconds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +142,7 @@ class KisskiAssistantImplementation:
             return await self.client.chat.completions.create(
                 model=self.current_model_name,
                 messages=messages,
+                **get_kisski_chat_completion_params(self.current_model_name),
             )
 
         response = await _call()

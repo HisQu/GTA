@@ -1,15 +1,20 @@
 import os
-from typing import Literal
+import importlib
+from typing import Any, Literal
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
 KISSKI_API_KEY_ENV = "KISSKI_API_KEY"
 KISSKI_BASE_URL_ENV = "KISSKI_BASE_URL"
 KISSKI_TIMEOUT_ENV = "KISSKI_TIMEOUT_SECONDS"
+KISSKI_TEMPERATURE_ENV = "KISSKI_TEMPERATURE"
+KISSKI_TOP_P_ENV = "KISSKI_TOP_P"
+KISSKI_MAX_TOKENS_ENV = "KISSKI_MAX_TOKENS"
 HAIU_OPENAI_API_KEY_ENV = "HAIU_OPENAI_API_KEY"
 HAIU_OPENAI_BASE_URL_ENV = "HAIU_OPENAI_BASE_URL"
 DEFAULT_KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
 DEFAULT_KISSKI_TIMEOUT_SECONDS = 180.0
+DEFAULT_KISSKI_TEMPERATURE = 0.0
 
 
 def get_kisski_api_key() -> str | None:
@@ -32,6 +37,80 @@ def get_kisski_timeout_seconds() -> float:
     except ValueError:
         return DEFAULT_KISSKI_TIMEOUT_SECONDS
     return timeout if timeout > 0 else DEFAULT_KISSKI_TIMEOUT_SECONDS
+
+
+def _get_float_env(name: str) -> float | None:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return None
+    try:
+        return float(raw_value)
+    except ValueError:
+        return None
+
+
+def _get_int_env(name: str) -> int | None:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return None
+    try:
+        value = int(raw_value)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _get_haiu_llm_spec_value(model_name: str, *names: str) -> Any:
+    try:
+        llm_specs = importlib.import_module("haiu.llm_specs")
+        llm_spec = getattr(llm_specs, "llm_spec")
+        spec = llm_spec(model_name)
+    except Exception:
+        return None
+
+    for name in names:
+        value = getattr(spec, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def get_kisski_chat_completion_params(model_name: str) -> dict[str, Any]:
+    """
+    Return OpenAI-compatible generation parameters for KISSKI calls.
+
+    GTA is the owner of model execution, so this is the single place where
+    KISSKI chat/assistant adapters derive model-call parameters. If haiu specs
+    are installed, their values are used. Environment variables can override
+    them for local experiments.
+    """
+    params: dict[str, Any] = {}
+
+    temperature = _get_float_env(KISSKI_TEMPERATURE_ENV)
+    if temperature is None:
+        temperature = _get_haiu_llm_spec_value(model_name, "temperature")
+    if temperature is None:
+        temperature = DEFAULT_KISSKI_TEMPERATURE
+    params["temperature"] = float(temperature)
+
+    top_p = _get_float_env(KISSKI_TOP_P_ENV)
+    if top_p is None:
+        top_p = _get_haiu_llm_spec_value(model_name, "top_p", "topP")
+    if top_p is not None:
+        params["top_p"] = float(top_p)
+
+    max_tokens = _get_int_env(KISSKI_MAX_TOKENS_ENV)
+    if max_tokens is None:
+        max_tokens = _get_haiu_llm_spec_value(
+            model_name,
+            "max_tokens",
+            "max_output_tokens",
+            "output_token_limit",
+        )
+    if max_tokens is not None:
+        params["max_tokens"] = int(max_tokens)
+
+    return params
 
 # -----------------------------------------------------------------------------
 # FULL MODEL IDs (Official API Identifiers)

@@ -51,6 +51,7 @@ class OpenAIChatImplementation:
         auto_close: bool = True,
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
+        completion_params: Optional[dict[str, Any]] = None,
     ) -> None:
         """
         auto_close:
@@ -79,6 +80,7 @@ class OpenAIChatImplementation:
         self._auto_close = auto_close
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
+        self.completion_params = completion_params or {}
 
         if prompt:
             self.history.append({"role": "system", "content": prompt})
@@ -143,6 +145,7 @@ class OpenAIChatImplementation:
             return await self.client.chat.completions.create(  # type: ignore[union-attr]
                 model=self.model_name,
                 messages=messages,
+                **self.completion_params,
             )
 
         try:
@@ -175,6 +178,7 @@ class OpenAIChatImplementation:
             return await self.client.chat.completions.create(  # type: ignore[union-attr]
                 model=self.model_name,
                 messages=api_messages,
+                **self.completion_params,
             )
 
         try:
