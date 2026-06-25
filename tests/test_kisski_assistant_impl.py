@@ -132,7 +132,10 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         fake_client.chat.completions.create = AsyncMock(return_value=fake_response)
         fake_client.close = AsyncMock()
 
-        with patch("gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI", return_value=fake_client):
+        with patch("gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI", return_value=fake_client), patch(
+            "gta.model_definitions.importlib.import_module",
+            side_effect=ModuleNotFoundError("haiu"),
+        ):
             impl = KisskiAssistantImplementation(
                 api_key="key",
                 model_name="meta-llama-3.1-8b-instruct",
