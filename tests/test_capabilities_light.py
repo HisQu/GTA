@@ -111,6 +111,16 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.max_output_tokens, 65_536)
         fake_haiu_specs.llm_spec.assert_called_once_with("qwen3-coder-30b-a3b-instruct")
 
+    async def test_kisski_registered_models_have_gta_static_capability_fallback(self) -> None:
+        with patch("gta.capabilities.importlib.import_module", side_effect=ImportError):
+            caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=False)
+
+        self.assertEqual(caps.provider, "kisski")
+        self.assertEqual(caps.context_window_tokens, 262_144)
+        self.assertEqual(caps.max_output_tokens, 65_536)
+        self.assertEqual(caps.supports_tools, False)
+        self.assertEqual(caps.source, "static")
+
     async def test_list_available_models_kisski_uses_openai_compatible_models_endpoint(self) -> None:
         fake_list_response = MagicMock()
         fake_list_response.data = [
