@@ -1,7 +1,116 @@
-from typing import Literal
+import os
+import importlib
+from typing import Any, Literal
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
+KISSKI_API_KEY_ENV = "KISSKI_API_KEY"
+KISSKI_BASE_URL_ENV = "KISSKI_BASE_URL"
+KISSKI_TIMEOUT_ENV = "KISSKI_TIMEOUT_SECONDS"
+KISSKI_TEMPERATURE_ENV = "KISSKI_TEMPERATURE"
+KISSKI_TOP_P_ENV = "KISSKI_TOP_P"
+KISSKI_MAX_TOKENS_ENV = "KISSKI_MAX_TOKENS"
+HAIU_OPENAI_API_KEY_ENV = "HAIU_OPENAI_API_KEY"
+HAIU_OPENAI_BASE_URL_ENV = "HAIU_OPENAI_BASE_URL"
+DEFAULT_KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
+DEFAULT_KISSKI_TIMEOUT_SECONDS = 360.0
+DEFAULT_KISSKI_TEMPERATURE = 0.0
+
+
+def get_kisski_api_key() -> str | None:
+    """Return the KISSKI API key, accepting Haiu/DMW env names as fallback."""
+    return os.getenv(KISSKI_API_KEY_ENV) or os.getenv(HAIU_OPENAI_API_KEY_ENV)
+
+
+def get_kisski_base_url() -> str:
+    """Return the KISSKI base URL, accepting Haiu/DMW env names as fallback."""
+    return os.getenv(KISSKI_BASE_URL_ENV) or os.getenv(HAIU_OPENAI_BASE_URL_ENV) or DEFAULT_KISSKI_BASE_URL
+
+
+def get_kisski_timeout_seconds() -> float:
+    """Return the KISSKI request timeout in seconds."""
+    raw_value = os.getenv(KISSKI_TIMEOUT_ENV, "").strip()
+    if not raw_value:
+        return DEFAULT_KISSKI_TIMEOUT_SECONDS
+    try:
+        timeout = float(raw_value)
+    except ValueError:
+        return DEFAULT_KISSKI_TIMEOUT_SECONDS
+    return timeout if timeout > 0 else DEFAULT_KISSKI_TIMEOUT_SECONDS
+
+
+def _get_float_env(name: str) -> float | None:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return None
+    try:
+        return float(raw_value)
+    except ValueError:
+        return None
+
+
+def _get_int_env(name: str) -> int | None:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return None
+    try:
+        value = int(raw_value)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _get_haiu_llm_spec_value(model_name: str, *names: str) -> Any:
+    try:
+        llm_specs = importlib.import_module("haiu.llm_specs")
+        llm_spec = getattr(llm_specs, "llm_spec")
+        spec = llm_spec(model_name)
+    except Exception:
+        return None
+
+    for name in names:
+        value = getattr(spec, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def get_kisski_chat_completion_params(model_name: str) -> dict[str, Any]:
+    """
+    Return OpenAI-compatible generation parameters for KISSKI calls.
+
+    GTA is the owner of model execution, so this is the single place where
+    KISSKI chat/assistant adapters derive model-call parameters. If haiu specs
+    are installed, their values are used. Environment variables can override
+    them for local experiments.
+    """
+    params: dict[str, Any] = {}
+
+    temperature = _get_float_env(KISSKI_TEMPERATURE_ENV)
+    if temperature is None:
+        temperature = _get_haiu_llm_spec_value(model_name, "temperature")
+    if temperature is None:
+        temperature = DEFAULT_KISSKI_TEMPERATURE
+    params["temperature"] = float(temperature)
+
+    top_p = _get_float_env(KISSKI_TOP_P_ENV)
+    if top_p is None:
+        top_p = _get_haiu_llm_spec_value(model_name, "top_p", "topP")
+    if top_p is not None:
+        params["top_p"] = float(top_p)
+
+    max_tokens = _get_int_env(KISSKI_MAX_TOKENS_ENV)
+    if max_tokens is None:
+        max_tokens = _get_haiu_llm_spec_value(
+            model_name,
+            "max_tokens",
+            "max_output_tokens",
+            "output_token_limit",
+        )
+    if max_tokens is not None:
+        params["max_tokens"] = int(max_tokens)
+
+    return params
 
 # -----------------------------------------------------------------------------
 # FULL MODEL IDs (Official API Identifiers)
@@ -91,6 +200,22 @@ _GEMINI_MODELS_FULL: dict[str, str] = {
     "gemini-flash-lite-latest": "models/gemini-flash-lite-latest",
 }
 
+_KISSKI_MODELS_FULL: dict[str, str] = {
+    "mistral-large-3-675b-instruct-2512": "mistral-large-3-675b-instruct-2512",
+    "devstral-2-123b-instruct-2512": "devstral-2-123b-instruct-2512",
+    "glm-4.7": "glm-4.7",
+    "gpt-oss-120b": "gpt-oss-120b",
+    "gemma-4-31b-it": "gemma-4-31b-it",
+    "gemma-3-27b-it": "gemma-3-27b-it",
+    "meta-llama-3.1-8b-instruct": "meta-llama-3.1-8b-instruct",
+    "qwen3.6-35b-a3b": "qwen3.6-35b-a3b",
+    "qwen3.5-397b-a17b": "qwen3.5-397b-a17b",
+    "qwen3.5-122b-a10b": "qwen3.5-122b-a10b",
+    "qwen3.5-27b": "qwen3.5-27b",
+    "qwen3-30b-a3b-instruct-2507": "qwen3-30b-a3b-instruct-2507",
+    "qwen3-coder-30b-a3b-instruct": "qwen3-coder-30b-a3b-instruct",
+}
+
 # -----------------------------------------------------------------------------
 # SHORT NAMES / ALIASES
 # (Maps easy-to-remember names to the official full IDs above)
@@ -130,11 +255,21 @@ _SHORT_TO_FULL_GEMINI: dict[str, str] = {
     "gemini-2.5-pro": "models/gemini-2.5-pro",   
 }
 
+_SHORT_TO_FULL_KISSKI: dict[str, str] = {
+    "kisski": "qwen3.6-35b-a3b",
+    "kisski-default": "qwen3.6-35b-a3b",
+    "kisski-qwen": "qwen3.6-35b-a3b",
+    "kisski-llama": "meta-llama-3.1-8b-instruct",
+    "kisski-llama-3.1-8b": "meta-llama-3.1-8b-instruct",
+    "kisski-coder": "qwen3-coder-30b-a3b-instruct",
+}
+
 # Exported lists for validation/UI
 SUPPORTED_OPENAI_MODELS: list[str] = list(_OPENAI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_OPENAI.keys())
 SUPPORTED_GEMINI_MODELS: list[str] = list(_GEMINI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_GEMINI.keys())
+SUPPORTED_KISSKI_MODELS: list[str] = list(_KISSKI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_KISSKI.keys())
 
-def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", "google"]]:
+def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", "google", "kisski"]]:
     """
     Resolves a model name (short or full) to its full API-specific name and determines the API type.
 
@@ -171,8 +306,17 @@ def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", 
         if model_name_or_short in _GEMINI_MODELS_FULL.values():
             return model_name_or_short, "google"
 
+    # 6. Check KISSKI model IDs and aliases
+    if model_name_or_short in _KISSKI_MODELS_FULL:
+        return _KISSKI_MODELS_FULL[model_name_or_short], "kisski"
+
+    if model_name_or_short in _SHORT_TO_FULL_KISSKI:
+        full_id = _SHORT_TO_FULL_KISSKI[model_name_or_short]
+        return _KISSKI_MODELS_FULL[full_id], "kisski"
+
     raise ValueError(
         f"Unsupported model name: {model_name_or_short}.\n"
         f"Supported OpenAI models: {', '.join(SUPPORTED_OPENAI_MODELS)}\n"
-        f"Supported Gemini models: {', '.join(SUPPORTED_GEMINI_MODELS)}"
+        f"Supported Gemini models: {', '.join(SUPPORTED_GEMINI_MODELS)}\n"
+        f"Supported KISSKI models: {', '.join(SUPPORTED_KISSKI_MODELS)}"
     )

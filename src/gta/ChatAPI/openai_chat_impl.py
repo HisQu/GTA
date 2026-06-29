@@ -7,12 +7,24 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 import backoff
-from openai import APIConnectionError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
+
+from gta.provider_errors import ProviderRequestTimeoutError
 
 logger = logging.getLogger(__name__)
 
 # All transient OpenAI errors worth retrying automatically.
-_OPENAI_RETRYABLE = (RateLimitError, InternalServerError, APIConnectionError)
+_OPENAI_RETRYABLE = (
+    RateLimitError,
+    InternalServerError,
+    APIConnectionError,
+)
 
 
 def _log_openai_backoff(details: dict) -> None:
@@ -34,9 +46,14 @@ class OpenAIChatImplementation:
         model_name: str,
         prompt: str = "",
         *,
+        base_url: Optional[str] = None,
+        client_max_retries: int | None = None,
+        timeout: float | None = None,
         auto_close: bool = True,
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
+        completion_params: Optional[dict[str, Any]] = None,
+        provider_name: str = "OpenAI",
     ) -> None:
         """
         auto_close:
@@ -50,7 +67,14 @@ class OpenAIChatImplementation:
         retry_max_wait:
             Maximum seconds to wait between consecutive retry attempts.
         """
-        self.client: Optional[AsyncOpenAI] = AsyncOpenAI(api_key=api_key)
+        client_kwargs: dict[str, Any] = {"api_key": api_key}
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        if client_max_retries is not None:
+            client_kwargs["max_retries"] = client_max_retries
+        if timeout is not None:
+            client_kwargs["timeout"] = timeout
+        self.client: Optional[AsyncOpenAI] = AsyncOpenAI(**client_kwargs)
         self.model_name = model_name
         self.system_prompt = prompt
         self.history: list[dict[str, Any]] = []
@@ -58,6 +82,9 @@ class OpenAIChatImplementation:
         self._auto_close = auto_close
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
+        self.completion_params = completion_params or {}
+        self.provider_name = provider_name
+        self.timeout = timeout
 
         if prompt:
             self.history.append({"role": "system", "content": prompt})
@@ -119,10 +146,18 @@ class OpenAIChatImplementation:
             on_backoff=_log_openai_backoff,
         )
         async def _call() -> Any:
-            return await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=messages,
-            )
+            try:
+                return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                    model=self.model_name,
+                    messages=messages,
+                    **self.completion_params,
+                )
+            except APITimeoutError as exc:
+                raise ProviderRequestTimeoutError(
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    timeout_seconds=float(self.timeout or 0),
+                ) from exc
 
         try:
             resp = await _call()
@@ -151,10 +186,18 @@ class OpenAIChatImplementation:
             on_backoff=_log_openai_backoff,
         )
         async def _call() -> Any:
-            return await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=api_messages,
-            )
+            try:
+                return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                    model=self.model_name,
+                    messages=api_messages,
+                    **self.completion_params,
+                )
+            except APITimeoutError as exc:
+                raise ProviderRequestTimeoutError(
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    timeout_seconds=float(self.timeout or 0),
+                ) from exc
 
         try:
             resp = await _call()

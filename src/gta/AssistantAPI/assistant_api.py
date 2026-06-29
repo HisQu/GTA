@@ -15,6 +15,8 @@ from gta.model_definitions import (
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
+    get_kisski_api_key,
+    get_kisski_base_url,
 )
 from gta.capabilities import (
     ModelCapabilities,
@@ -26,6 +28,7 @@ from gta.capabilities import (
 from gta.AssistantAPI.run_result import RunResult
 from gta.AssistantAPI.openai_assistant_impl import OpenAIAssistantImplementation
 from gta.AssistantAPI.gemini_assistant_impl import GeminiAssistantImplementation
+from gta.AssistantAPI.kisski_assistant_impl import KisskiAssistantImplementation
 
 # ---------------------------------------------------------------------------
 # Logging -------------------------------------------------------------------
@@ -74,7 +77,7 @@ class AssistantAPIClient:
         self.last_run_obj: Optional[RunResult] = None
 
         # Implementation specific details
-        self.impl: Union[OpenAIAssistantImplementation, GeminiAssistantImplementation]
+        self.impl: Union[OpenAIAssistantImplementation, GeminiAssistantImplementation, KisskiAssistantImplementation]
 
         if self.api_type == "openai":
             api_key = os.getenv(OPENAI_API_KEY_ENV)
@@ -127,6 +130,18 @@ class AssistantAPIClient:
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
+        elif self.api_type == "kisski":
+            api_key = get_kisski_api_key()
+            if not api_key:
+                raise EnvironmentError("Environment variable KISSKI_API_KEY or HAIU_OPENAI_API_KEY not set for KISSKI.")
+            self.impl = KisskiAssistantImplementation(
+                api_key=api_key,
+                model_name=self.resolved_model_name,
+                assistant_id=self.assistant_id,
+                base_url=get_kisski_base_url(),
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
+            )
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.resolved_model_name}'.")
         logger.debug(f"Client implementation type: {type(self.impl).__name__}")
@@ -143,7 +158,7 @@ class AssistantAPIClient:
         - A model for creation can be specified or defaults to the client's initial model.
         - Ensures a thread is ready for interaction.
         """
-        if self.api_type not in ["openai", "google"]:
+        if self.api_type not in ["openai", "google", "kisski"]:
             raise ValueError(f"Unsupported API type '{self.api_type}' for assistant initialization.")
         effective_model = self.resolved_model_name
         if model_override:
@@ -164,16 +179,16 @@ class AssistantAPIClient:
                     self.assistant_id = None # Allow creation if loading failed
                 else:
                     self.resolved_model_name = self.assistant_obj.model # Update model from loaded assistant
-            elif self.api_type == "google":
-                # Gemini's initialize is a no-op for loading state.
+            elif self.api_type in {"google", "kisski"}:
+                # Gemini/KISSKI implementations keep assistant state locally.
                 # If system_instruction is set in impl, it means it was "configured".
                 if self.impl.system_instruction and self.impl.current_model_name: # type: ignore
-                     self.assistant_obj = {"id": self.impl.local_assistant_id, "name": "Loaded Gemini Config", "instructions": self.impl.system_instruction, "model": self.impl.current_model_name, "object": "gemini_assistant_config"} # type: ignore
+                     self.assistant_obj = {"id": self.impl.local_assistant_id, "name": "Loaded Local Config", "instructions": self.impl.system_instruction, "model": self.impl.current_model_name, "object": f"{self.api_type}_assistant_config"} # type: ignore
                      self.resolved_model_name = self.impl.current_model_name # type: ignore
                 elif name and instructions: # ID was given, but no config found, so create with given params
-                    logger.info(f"Gemini assistant_id '{self.assistant_id}' provided, but no existing config found. Will create with new params.")
+                    logger.info(f"{self.api_type} assistant_id '{self.assistant_id}' provided, but no existing config found. Will create with new params.")
                 else: # ID provided, but no config and no new params to create
-                    logger.warning(f"Gemini assistant_id '{self.assistant_id}' provided, but no configuration loaded or provided. Clearing ID to allow creation.")
+                    logger.warning(f"{self.api_type} assistant_id '{self.assistant_id}' provided, but no configuration loaded or provided. Clearing ID to allow creation.")
                     self.assistant_id = None
 
 
@@ -184,7 +199,7 @@ class AssistantAPIClient:
             if self.api_type == "openai": # OpenAI impl create_assistant returns Assistant object and Thread object
                 self.assistant_id = assistant_data.id # type: ignore
                 self.thread_id = thread_data.id # type: ignore
-            elif self.api_type == "google": # Gemini impl create_assistant returns config_dict and thread_id string
+            elif self.api_type in {"google", "kisski"}: # local impls return config_dict and thread_id string
                 self.assistant_id = assistant_data["id"] # type: ignore
                 self.thread_id = thread_data # type: ignore 
             self.resolved_model_name = effective_model # Model used for creation
@@ -210,7 +225,7 @@ class AssistantAPIClient:
         logger.info(f"Updating system prompt for assistant '{self.assistant_id}' to: '{new_prompt[:100]}...'")
         if self.api_type == "openai":
             self.assistant_obj = await self.impl.update_assistant_prompt(new_prompt) # type: ignore
-        else: # Gemini
+        else: # Gemini/KISSKI
             self.assistant_obj = await self.impl.update_assistant_prompt(self.assistant_id, new_prompt) # type: ignore
         logger.info("System prompt updated successfully.")
 
@@ -222,7 +237,7 @@ class AssistantAPIClient:
         if self.api_type == "openai":
             self.thread_id = thread_obj_or_id.id # type: ignore
             self.impl.thread_id = self.thread_id # Keep impl in sync if it uses self.thread_id
-        else: # Gemini
+        else: # Gemini/KISSKI
             self.thread_id = thread_obj_or_id # type: ignore
             self.impl.thread_id = self.thread_id # Keep impl in sync
         
@@ -300,8 +315,8 @@ class AssistantAPIClient:
                 else:
                     logger.info(f"OpenAI thread '{old_thread_id}' is now orphaned. It has not been deleted from the server.")
             
-            elif self.api_type == "google":
-                # For Gemini, the "thread" is in-memory, so we clean it from the implementation's state.
+            elif self.api_type in {"google", "kisski"}:
+                # For local implementations, the "thread" is in-memory.
                 await self.impl.delete_thread(old_thread_id)
 
         return new_thread_id
@@ -345,7 +360,7 @@ class AssistantAPIClient:
             return
 
         # Determine default directory based on API type
-        api_type_str = "openai" if self.api_type == "openai" else "gemini"
+        api_type_str = {"openai": "openai", "google": "gemini", "kisski": "kisski"}[self.api_type]
         if output_dir is None:
             # Ensure consistent path construction relative to assistant_api.py's location
             base_conv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "conversations") # Up one then into conversations
@@ -375,8 +390,8 @@ class AssistantAPIClient:
         return await _list_registered_model_capabilities(prefer_live=prefer_live)
 
     async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:
-        if provider not in (None, "openai", "google"):
-            raise ValueError("provider must be one of: None, 'openai', 'google'")
+        if provider not in (None, "openai", "google", "kisski"):
+            raise ValueError("provider must be one of: None, 'openai', 'google', 'kisski'")
         return await _list_available_models(provider=provider)
 
 

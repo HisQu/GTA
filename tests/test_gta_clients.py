@@ -91,6 +91,7 @@ OPENAI_CHAT_MODELS = [
     "gpt-5-nano"     # New Efficiency
 ]
 GEMINI_CHAT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"] # Keeps cost low, add pro if needed
+KISSKI_CHAT_MODELS = ["kisski"]
 
 OPENAI_ASSISTANT_MODELS = [
     "gpt-4o",        # Baseline
@@ -100,6 +101,7 @@ OPENAI_ASSISTANT_MODELS = [
     "gpt-5-nano"     # New Efficiency
 ]
 GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"]
+KISSKI_ASSISTANT_MODELS = ["kisski"]
 
 
 # ---------------------------------------------------------------------------
@@ -148,9 +150,12 @@ if OPENAI_CHAT_MODELS:
 if GEMINI_CHAT_MODELS:
     for model_id in GEMINI_CHAT_MODELS:
         _models_to_test_chat_api.append({"provider": "gemini", "id": model_id})
+if KISSKI_CHAT_MODELS:
+    for model_id in KISSKI_CHAT_MODELS:
+        _models_to_test_chat_api.append({"provider": "kisski", "id": model_id})
 
 if not _models_to_test_chat_api:
-    test_logger.info("WARNING: No models specified in OPENAI_CHAT_MODELS or GEMINI_CHAT_MODELS for TestChatAPIClient. No basic ChatAPI tests will be generated.")
+    test_logger.info("WARNING: No models specified in OPENAI_CHAT_MODELS, GEMINI_CHAT_MODELS, or KISSKI_CHAT_MODELS for TestChatAPIClient. No basic ChatAPI tests will be generated.")
 else:
     for model_info in _models_to_test_chat_api:
         provider = model_info["provider"]
@@ -274,9 +279,12 @@ if OPENAI_ASSISTANT_MODELS:
 if GEMINI_ASSISTANT_MODELS:
     for model_id in GEMINI_ASSISTANT_MODELS:
         _models_to_test_assistant_api.append({"provider": "gemini", "id": model_id})
+if KISSKI_ASSISTANT_MODELS:
+    for model_id in KISSKI_ASSISTANT_MODELS:
+        _models_to_test_assistant_api.append({"provider": "kisski", "id": model_id})
 
 if not _models_to_test_assistant_api:
-    test_logger.info("WARNING: No models specified in OPENAI_ASSISTANT_MODELS or GEMINI_ASSISTANT_MODELS. No AssistantAPI lifecycle tests will be generated.")
+    test_logger.info("WARNING: No models specified in OPENAI_ASSISTANT_MODELS, GEMINI_ASSISTANT_MODELS, or KISSKI_ASSISTANT_MODELS. No AssistantAPI lifecycle tests will be generated.")
 else:
     for model_info in _models_to_test_assistant_api:
         provider = model_info["provider"]

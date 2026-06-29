@@ -6,11 +6,12 @@ GTA ist modernisiert, um als installierbares Python-Paket (via `pyproject.toml`)
 
 ## Features
 
--   **Dual Provider Support**: Einheitliche Schnittstelle für OpenAI (z. B. GPT-5.2, GPT-4o) und Google Gemini (z. B. Gemini 3.0 Pro/Flash).
+-   **Multi Provider Support**: Einheitliche Schnittstelle für OpenAI (z. B. GPT-5.2, GPT-4o), Google Gemini (z. B. Gemini 3.0 Pro/Flash) und KISSKI/OpenAI-kompatible Modelle.
 -   **Modernste APIs**: Nutzt die neue **OpenAI Responses API** (für effizientes Caching und State-Management) und das **Google GenAI SDK v1.0**.
 -   **Robuste Retry-Logik**: Automatische Wiederholung bei transienten Fehlern (503, 429, Netzwerkprobleme) mit exponentiellem Backoff, konfigurierbar über `max_retries` und `retry_max_wait`.
 -   **OpenAI Assistant Funktionalität**: Lokale Verwaltung von "Virtuellen Assistenten" (Systemanweisungen, Tools, Dateien), die mit der neuen stateless API kompatibel sind.
 -   **Gemini Integration**: Volle Unterstützung für Gemini 3 Features (Reasoning, Flash Speed).
+-   **KISSKI Integration**: OpenAI-kompatible Chat- und Assistant-Fassade über `https://chat-ai.academiccloud.de/v1`.
 -   **Chat-Funktionalität**: Direkte Chat-Interaktionen mit Modellen beider Anbieter.
 -   **Datei-Handling**: Automatisierte Injektion von Dateien in den Kontext bei Assistenten-Interaktionen.
 -   **Kostenoptimierung**: Automatische Nutzung von OpenAI Prompt Caching (bei unterstützten Modellen).
@@ -46,6 +47,18 @@ Dies ist der empfohlene Weg. Es installiert das Paket `gta` im "Editable"-Modus,
 pip install -e .
 ```
 
+Für Entwicklung und Tests:
+
+```bash
+pip install -e ".[test]"
+```
+
+Für KISSKI mit Haiu-Modellmetadaten:
+
+```bash
+pip install -e ".[kisski]"
+```
+
 ### 4. Konfiguration (.env)
 Erstellen Sie eine `.env` Datei im **Stammverzeichnis** (`GTA/.env`).
 
@@ -53,6 +66,14 @@ Erstellen Sie eine `.env` Datei im **Stammverzeichnis** (`GTA/.env`).
 # Inhalt von .env
 OPENAI_API_KEY=sk-proj-...
 GOOGLE_API_KEY=AIzaSy...
+KISSKI_API_KEY=...
+# Optional; Standard ist https://chat-ai.academiccloud.de/v1
+KISSKI_BASE_URL=https://chat-ai.academiccloud.de/v1
+
+# Optional: Haiu/DMW-Kompatibilität.
+# GTA nutzt diese Werte, wenn KISSKI_API_KEY / KISSKI_BASE_URL nicht gesetzt sind.
+HAIU_OPENAI_API_KEY=...
+HAIU_OPENAI_BASE_URL=https://chat-ai.academiccloud.de/v1
 ```
 
 ## Verwendung
@@ -70,6 +91,10 @@ response = await client.send_message("Erkläre Quantenphysik in einem Satz.")
 # Gemini (z.B. Gemini 3 Flash)
 g_client = ChatAPIClient(model="gemini-flash")
 response = await g_client.send_message("Hallo Gemini!")
+
+# KISSKI (OpenAI-kompatibel)
+k_client = ChatAPIClient(model="kisski")
+response = await k_client.send_message("Hallo KISSKI!")
 ```
 
 ### Assistant Client (Erweitert)
@@ -182,6 +207,7 @@ Das Projekt enthält eine umfassende Test-Suite, die den gesamten Lebenszyklus (
 
 **Tests ausführen:**
 ```bash
+pip install -e ".[test]"
 python -m unittest tests/test_gta_clients.py
 ```
 
@@ -192,6 +218,42 @@ Es gibt Hilfsskripte, um zu sehen, auf welche Modelle Ihr API-Key Zugriff hat:
 ```bash
 python tests/show_available_openai_models.py
 python tests/show_available_gemini_models.py
+python tests/show_available_kisski_models.py
+```
+
+**Assistant-/Chat-Live-Tests aktualisieren:**
+Die live getesteten Modelle stehen in `tests/test_gta_clients.py`:
+
+- `OPENAI_CHAT_MODELS` / `OPENAI_ASSISTANT_MODELS`
+- `GEMINI_CHAT_MODELS` / `GEMINI_ASSISTANT_MODELS`
+- `KISSKI_CHAT_MODELS` / `KISSKI_ASSISTANT_MODELS`
+
+Nach Änderungen an diesen Listen:
+
+```bash
+python -m unittest tests/test_gta_clients.py
+python -m pytest
+```
+
+## KISSKI / Haiu Modelle aktualisieren
+
+KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. Die statischen Modellnamen in `src/gta/model_definitions.py` orientieren sich an der gepflegten Haiu-Registry:
+
+GTA liest für KISSKI zuerst `KISSKI_API_KEY` / `KISSKI_BASE_URL`. Für DMW-/Haiu-Projekte werden außerdem `HAIU_OPENAI_API_KEY` / `HAIU_OPENAI_BASE_URL` als Fallback unterstützt.
+
+```bash
+git clone --branch refactor/typed_settings https://github.com/HisQu/haiu.git
+# relevante Datei:
+# haiu/src/haiu/llm_specs/registry.py
+```
+
+Die Capability-Limits werden nicht doppelt in GTA gepflegt. Installieren Sie `pip install -e ".[kisski]"`, damit GTA `context_token_limit` und `max_tokens` dynamisch über `haiu.llm_specs.llm_spec()` liest. Die Live-Verfügbarkeit wird weiterhin über KISSKI `/v1/models` geprüft.
+
+Nützliche Checks nach einer Modellaktualisierung:
+
+```bash
+python tests/show_available_kisski_models.py
+python -m pytest tests/test_capabilities_light.py tests/test_kisski_assistant_impl.py
 ```
 
 ## Unterstützte Modelle (Auszug)
@@ -220,3 +282,14 @@ Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hi
 | `gemini-flash`| `gemini-3-flash-preview`| **Gemini 3 Flash**. Pro-Level Intelligenz, extrem schnell. |
 | `gemini-image`| `gemini-3-pro-image-preview` | **Nano Banana**. State-of-the-Art Bildgenerierung. |
 | `gemini-2.5-flash` | `gemini-2.5-flash` | Legacy Flash Modell. |
+
+### KISSKI / AcademicCloud
+*OpenAI-kompatible API; Modellmetadaten werden mit Haiu `refactor/typed_settings` abgeglichen.*
+
+| Kurzname | Vollständiger API-Name | Beschreibung |
+| :--- | :--- | :--- |
+| `kisski` | `qwen3.6-35b-a3b` | Standardmodell nach Haiu-Registry. |
+| `kisski-default` | `qwen3.6-35b-a3b` | Alias für den KISSKI-Standard. |
+| `kisski-qwen` | `qwen3.6-35b-a3b` | Qwen Default. |
+| `kisski-coder` | `qwen3-coder-30b-a3b-instruct` | Coding-orientiertes Qwen Modell. |
+| `kisski-llama` | `meta-llama-3.1-8b-instruct` | Llama 3.1 8B Instruct. |
