@@ -31,7 +31,7 @@ dev = [
     "pytest-asyncio>=0.23.0",
 ]
 kisski = [
-    "haiu @ git+https://github.com/HisQu/haiu.git@refactor/typed_settings",
+    "haiu @ git+https://github.com/HisQu/haiu.git@8f35fbbd9952c1c3db8329898deb7cb33eec1a03",
 ]
 
 [project.urls]
