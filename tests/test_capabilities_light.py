@@ -117,8 +117,44 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
             caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=False)
 
         self.assertEqual(caps.provider, "kisski")
-        self.assertIsNone(caps.context_window_tokens)
-        self.assertIsNone(caps.max_output_tokens)
+        self.assertEqual(caps.context_window_tokens, 262_144)
+        self.assertEqual(caps.max_output_tokens, 81_920)
+        self.assertEqual(caps.supports_tools, False)
+        self.assertEqual(caps.source, "static")
+
+    async def test_kisski_static_capabilities_are_model_specific(self) -> None:
+        expected = {
+            "gpt-oss-120b": (128_000, 65_536),
+            "glm-4.7": (200_000, 128_000),
+            "gemma-3-27b-it": (128_000, 8_192),
+            "mistral-large-3-675b-instruct-2512": (262_144, 65_536),
+            "qwen3.5-397b-a17b": (262_144, 81_920),
+        }
+        with patch("gta.capabilities.importlib.import_module", side_effect=ImportError):
+            for model_name, (context_window, max_output) in expected.items():
+                with self.subTest(model_name=model_name):
+                    caps = await get_model_capabilities(model_name, prefer_live=False)
+                    self.assertEqual(caps.provider, "kisski")
+                    self.assertEqual(caps.context_window_tokens, context_window)
+                    self.assertEqual(caps.max_output_tokens, max_output)
+                    self.assertEqual(caps.supports_tools, False)
+                    self.assertEqual(caps.source, "static")
+
+    async def test_kisski_live_availability_uses_static_limits_when_haiu_missing(self) -> None:
+        fake_list_response = MagicMock()
+        fake_list_response.data = [MagicMock(id="qwen3.5-397b-a17b")]
+        fake_kisski_client = MagicMock()
+        fake_kisski_client.models.list = AsyncMock(return_value=fake_list_response)
+        fake_kisski_client.close = AsyncMock()
+
+        with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
+            "gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client
+        ), patch("gta.capabilities.importlib.import_module", side_effect=ImportError):
+            caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=True)
+
+        self.assertEqual(caps.provider, "kisski")
+        self.assertEqual(caps.context_window_tokens, 262_144)
+        self.assertEqual(caps.max_output_tokens, 81_920)
         self.assertEqual(caps.supports_tools, False)
         self.assertEqual(caps.source, "static")
 

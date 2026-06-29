@@ -73,6 +73,7 @@ class ChatAPIClient:
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
                 auto_close=False,
+                provider_name="OpenAI",
             )
         elif self.api_type == "google":
             key = os.getenv(GOOGLE_API_KEY_ENV)
@@ -100,6 +101,7 @@ class ChatAPIClient:
                 retry_max_wait=retry_max_wait,
                 auto_close=False,
                 completion_params=get_kisski_chat_completion_params(self.model_name),
+                provider_name="KISSKI",
             )
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.model_name}'.")

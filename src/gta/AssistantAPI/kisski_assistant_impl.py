@@ -21,6 +21,7 @@ from gta.model_definitions import (
     get_kisski_chat_completion_params,
     get_kisski_timeout_seconds,
 )
+from gta.provider_errors import ProviderRequestTimeoutError
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,6 @@ _KISSKI_RETRYABLE = (
     RateLimitError,
     InternalServerError,
     APIConnectionError,
-    APITimeoutError,
 )
 
 
@@ -60,11 +60,12 @@ class KisskiAssistantImplementation:
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ) -> None:
+        self.timeout_seconds = get_kisski_timeout_seconds()
         self.client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
             max_retries=0,
-            timeout=get_kisski_timeout_seconds(),
+            timeout=self.timeout_seconds,
         )
         self.initial_model_name = model_name
         self.current_model_name = model_name
@@ -139,11 +140,18 @@ class KisskiAssistantImplementation:
             on_backoff=_log_kisski_backoff,
         )
         async def _call() -> Any:
-            return await self.client.chat.completions.create(
-                model=self.current_model_name,
-                messages=messages,
-                **get_kisski_chat_completion_params(self.current_model_name),
-            )
+            try:
+                return await self.client.chat.completions.create(
+                    model=self.current_model_name,
+                    messages=messages,
+                    **get_kisski_chat_completion_params(self.current_model_name),
+                )
+            except APITimeoutError as exc:
+                raise ProviderRequestTimeoutError(
+                    provider="KISSKI",
+                    model=self.current_model_name,
+                    timeout_seconds=self.timeout_seconds,
+                ) from exc
 
         response = await _call()
         response_text = response.choices[0].message.content or ""

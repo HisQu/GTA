@@ -36,6 +36,16 @@ class ModelCapabilities:
 
 # OpenAI limits are static because the models API does not currently expose them.
 # Values for GPT-5.4 and GPT-5.3 Codex are from the official OpenAI model pages.
+#
+# KISSKI's OpenAI-compatible models endpoint currently exposes model IDs but no
+# token limits. Haiu metadata is preferred when available; these static values
+# are the GTA-owned fallback for registered KISSKI routes.
+_KISSKI_128K = (128_000, 65_536, False)
+_KISSKI_128K_8K_OUT = (128_000, 8_192, False)
+_KISSKI_200K_128K_OUT = (200_000, 128_000, False)
+_KISSKI_256K = (262_144, 65_536, False)
+_KISSKI_256K_82K_OUT = (262_144, 81_920, False)
+
 _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[bool]]] = {
     # OpenAI
     "o3-mini": (200_000, 100_000, True),
@@ -62,22 +72,19 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "models/gemini-flash-latest": (1_048_576, 65_536, True),
     "models/gemini-flash-lite-latest": (1_048_576, 65_536, True),
     "models/gemini-3-pro-image-preview": (131_072, 32_768, False),
-    # KISSKI exposes OpenAI-compatible model IDs, but its models endpoint does
-    # not publish token limits. Per-model limits come from haiu when available;
-    # static fallback only records the registered model and tool support.
-    "mistral-large-3-675b-instruct-2512": (None, None, False),
-    "devstral-2-123b-instruct-2512": (None, None, False),
-    "glm-4.7": (None, None, False),
-    "gpt-oss-120b": (None, None, False),
-    "gemma-4-31b-it": (None, None, False),
-    "gemma-3-27b-it": (None, None, False),
-    "meta-llama-3.1-8b-instruct": (None, None, False),
-    "qwen3.6-35b-a3b": (None, None, False),
-    "qwen3.5-397b-a17b": (None, None, False),
-    "qwen3.5-122b-a10b": (None, None, False),
-    "qwen3.5-27b": (None, None, False),
-    "qwen3-30b-a3b-instruct-2507": (None, None, False),
-    "qwen3-coder-30b-a3b-instruct": (None, None, False),
+    "mistral-large-3-675b-instruct-2512": _KISSKI_256K,
+    "devstral-2-123b-instruct-2512": _KISSKI_256K,
+    "glm-4.7": _KISSKI_200K_128K_OUT,
+    "gpt-oss-120b": _KISSKI_128K,
+    "gemma-4-31b-it": _KISSKI_256K,
+    "gemma-3-27b-it": _KISSKI_128K_8K_OUT,
+    "meta-llama-3.1-8b-instruct": _KISSKI_128K,
+    "qwen3.6-35b-a3b": _KISSKI_256K,
+    "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
+    "qwen3.5-122b-a10b": _KISSKI_256K_82K_OUT,
+    "qwen3.5-27b": _KISSKI_256K,
+    "qwen3-30b-a3b-instruct-2507": _KISSKI_256K,
+    "qwen3-coder-30b-a3b-instruct": _KISSKI_256K,
 }
 
 
@@ -139,6 +146,16 @@ def _fetch_haiu_kisski_capabilities(
     )
 
 
+def _static_model_capabilities(
+    model_name: str,
+    provider: ProviderType,
+) -> Optional[ModelCapabilities]:
+    static_raw = _STATIC_CAPABILITIES.get(model_name)
+    if static_raw is None:
+        return None
+    return _to_model_capabilities(model_name, provider, "static", static_raw)
+
+
 async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
     api_key = get_kisski_api_key()
     if not api_key:
@@ -150,7 +167,13 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
         ids = {m.id for m in models.data}
         if model_name not in ids:
             return None
-        return _fetch_haiu_kisski_capabilities(model_name, source="live") or ModelCapabilities(
+        haiu_caps = _fetch_haiu_kisski_capabilities(model_name, source="live")
+        if haiu_caps and haiu_caps.context_window_tokens:
+            return haiu_caps
+
+        # KISSKI confirms availability but does not expose limits. Fall back to
+        # GTA-owned static metadata instead of returning an unusable live shell.
+        return _static_model_capabilities(model_name, "kisski") or ModelCapabilities(
             model_name=model_name,
             provider="kisski",
             context_window_tokens=None,
@@ -186,9 +209,9 @@ async def get_model_capabilities(
         if haiu_caps:
             return haiu_caps
 
-    static_raw = _STATIC_CAPABILITIES.get(resolved_model_name)
-    if static_raw is not None:
-        return _to_model_capabilities(resolved_model_name, provider, "static", static_raw)
+    static_caps = _static_model_capabilities(resolved_model_name, provider)
+    if static_caps is not None:
+        return static_caps
 
     return ModelCapabilities(
         model_name=resolved_model_name,

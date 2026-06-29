@@ -15,6 +15,8 @@ from openai import (
     RateLimitError,
 )
 
+from gta.provider_errors import ProviderRequestTimeoutError
+
 logger = logging.getLogger(__name__)
 
 # All transient OpenAI errors worth retrying automatically.
@@ -22,7 +24,6 @@ _OPENAI_RETRYABLE = (
     RateLimitError,
     InternalServerError,
     APIConnectionError,
-    APITimeoutError,
 )
 
 
@@ -52,6 +53,7 @@ class OpenAIChatImplementation:
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
         completion_params: Optional[dict[str, Any]] = None,
+        provider_name: str = "OpenAI",
     ) -> None:
         """
         auto_close:
@@ -81,6 +83,8 @@ class OpenAIChatImplementation:
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
         self.completion_params = completion_params or {}
+        self.provider_name = provider_name
+        self.timeout = timeout
 
         if prompt:
             self.history.append({"role": "system", "content": prompt})
@@ -142,11 +146,18 @@ class OpenAIChatImplementation:
             on_backoff=_log_openai_backoff,
         )
         async def _call() -> Any:
-            return await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=messages,
-                **self.completion_params,
-            )
+            try:
+                return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                    model=self.model_name,
+                    messages=messages,
+                    **self.completion_params,
+                )
+            except APITimeoutError as exc:
+                raise ProviderRequestTimeoutError(
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    timeout_seconds=float(self.timeout or 0),
+                ) from exc
 
         try:
             resp = await _call()
@@ -175,11 +186,18 @@ class OpenAIChatImplementation:
             on_backoff=_log_openai_backoff,
         )
         async def _call() -> Any:
-            return await self.client.chat.completions.create(  # type: ignore[union-attr]
-                model=self.model_name,
-                messages=api_messages,
-                **self.completion_params,
-            )
+            try:
+                return await self.client.chat.completions.create(  # type: ignore[union-attr]
+                    model=self.model_name,
+                    messages=api_messages,
+                    **self.completion_params,
+                )
+            except APITimeoutError as exc:
+                raise ProviderRequestTimeoutError(
+                    provider=self.provider_name,
+                    model=self.model_name,
+                    timeout_seconds=float(self.timeout or 0),
+                ) from exc
 
         try:
             resp = await _call()
