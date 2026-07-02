@@ -5,6 +5,7 @@ from gta.AssistantAPI.assistant_api import AssistantAPIClient
 from gta.capabilities import (
     ModelCapabilities,
     get_model_capabilities,
+    list_available_models,
     list_model_capabilities,
 )
 
@@ -14,5 +15,6 @@ __all__ = [
     "AssistantAPIClient",
     "ModelCapabilities",
     "get_model_capabilities",
+    "list_available_models",
     "list_model_capabilities",
 ]

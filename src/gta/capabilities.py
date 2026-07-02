@@ -427,3 +427,32 @@ async def list_model_capabilities(
         results.append(caps)
 
     return results
+
+
+async def list_available_models(
+    *,
+    provider: Literal["openai", "google"] | None = None,
+    refresh: bool = False,
+    ttl_seconds: int = DEFAULT_TTL_SECONDS,
+) -> dict[str, list[str]]:
+    """Return GTA-known model IDs grouped by provider.
+
+    This is the public availability surface consumed by downstream UIs. It
+    intentionally uses GTA's registry/capability data as the source of truth;
+    callers should not maintain provider model lists locally.
+    """
+    capabilities = await list_model_capabilities(
+        refresh=refresh,
+        ttl_seconds=ttl_seconds,
+    )
+    grouped: dict[str, list[str]] = {"openai": [], "google": []}
+    for caps in capabilities:
+        _, resolved_provider = resolve_model_api(caps.model_name)
+        grouped.setdefault(resolved_provider, []).append(caps.model_name)
+
+    for key in grouped:
+        grouped[key] = sorted(set(grouped[key]))
+
+    if provider is not None:
+        return {provider: grouped.get(provider, [])}
+    return grouped

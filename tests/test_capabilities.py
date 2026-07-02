@@ -39,6 +39,7 @@ from gta.capabilities import (  # noqa: E402
     _GTA_FALLBACK_CONTEXT_WINDOW,
     _GTA_FALLBACK_MAX_OUTPUT,
     get_model_capabilities,
+    list_available_models,
     list_model_capabilities,
 )
 from gta.model_definitions import _GEMINI_MODELS_FULL, _OPENAI_MODELS_FULL  # noqa: E402
@@ -209,6 +210,23 @@ class TestBuildFromStatic(unittest.TestCase):
             missing, [],
             f"These models are in the registry but lack a _STATIC_LIMITS entry: {missing}",
         )
+
+
+class TestListAvailableModels(unittest.IsolatedAsyncioTestCase):
+
+    async def test_groups_registered_models_by_provider(self):
+        available = await list_available_models()
+
+        self.assertIn("openai", available)
+        self.assertIn("google", available)
+        self.assertIn("gpt-4o", available["openai"])
+        self.assertIn("models/gemini-2.5-pro", available["google"])
+
+    async def test_can_filter_provider(self):
+        available = await list_available_models(provider="openai")
+
+        self.assertEqual(set(available), {"openai"})
+        self.assertIn("gpt-4o", available["openai"])
 
 
 # ---------------------------------------------------------------------------
