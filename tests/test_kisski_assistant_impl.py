@@ -53,21 +53,6 @@ class TestKisskiAssistantFacade(unittest.TestCase):
         self.assertEqual(client.impl.max_retries, 7)  # type: ignore[attr-defined]
         self.assertEqual(client.impl.retry_max_wait, 12.0)  # type: ignore[attr-defined]
 
-    def test_assistant_client_accepts_haiu_env_aliases(self) -> None:
-        env = {
-            "HAIU_OPENAI_API_KEY": "test-haiu-key",
-            "HAIU_OPENAI_BASE_URL": "https://haiu.example/v1",
-        }
-        with (
-            patch.dict(os.environ, env, clear=True),
-            patch("gta.AssistantAPI.assistant_api.KisskiAssistantImplementation", _FakeKisskiImpl),
-        ):
-            client = AssistantAPIClient(model_name_for_creation="kisski")
-
-        self.assertEqual(client.impl.api_key, "test-haiu-key")  # type: ignore[attr-defined]
-        self.assertEqual(client.impl.base_url, "https://haiu.example/v1")  # type: ignore[attr-defined]
-
-
 class TestKisskiChatFacade(unittest.TestCase):
     def test_kisski_default_timeout_is_six_minutes(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
@@ -86,20 +71,6 @@ class TestKisskiChatFacade(unittest.TestCase):
         self.assertEqual(client.impl.retry_max_wait, 11.0)
         self.assertEqual(openai_ctor.call_args.kwargs["api_key"], "test-kisski-key")
         self.assertEqual(str(openai_ctor.call_args.kwargs["base_url"]), "https://chat-ai.academiccloud.de/v1")
-        self.assertEqual(openai_ctor.call_args.kwargs["max_retries"], 0)
-
-    def test_chat_client_accepts_haiu_env_aliases(self) -> None:
-        env = {
-            "HAIU_OPENAI_API_KEY": "test-haiu-key",
-            "HAIU_OPENAI_BASE_URL": "https://haiu.example/v1",
-        }
-        with patch.dict(os.environ, env, clear=True), patch(
-            "gta.ChatAPI.openai_chat_impl.AsyncOpenAI"
-        ) as openai_ctor:
-            ChatAPIClient(model="kisski")
-
-        self.assertEqual(openai_ctor.call_args.kwargs["api_key"], "test-haiu-key")
-        self.assertEqual(str(openai_ctor.call_args.kwargs["base_url"]), "https://haiu.example/v1")
         self.assertEqual(openai_ctor.call_args.kwargs["max_retries"], 0)
 
     def test_chat_client_passes_kisski_generation_params(self) -> None:
@@ -164,10 +135,7 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         fake_client.chat.completions.create = AsyncMock(return_value=fake_response)
         fake_client.close = AsyncMock()
 
-        with patch("gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI", return_value=fake_client), patch(
-            "gta.model_definitions.importlib.import_module",
-            side_effect=ModuleNotFoundError("haiu"),
-        ):
+        with patch("gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI", return_value=fake_client):
             impl = KisskiAssistantImplementation(
                 api_key="key",
                 model_name="meta-llama-3.1-8b-instruct",
@@ -188,7 +156,7 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
                 {"role": "user", "content": "Say hello in French."},
             ],
         )
-        self.assertEqual(call_kwargs["temperature"], 0.0)
+        self.assertEqual(call_kwargs["temperature"], 0.3)
         self.assertEqual([m["role"] for m in impl.history[thread_id]], ["user", "assistant"])
 
     async def test_submit_message_uses_kisski_generation_param_overrides(self) -> None:

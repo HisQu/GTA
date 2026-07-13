@@ -89,7 +89,7 @@ class ChatAPIClient:
         elif self.api_type == "kisski":
             key = get_kisski_api_key()
             if not key:
-                raise EnvironmentError("KISSKI_API_KEY or HAIU_OPENAI_API_KEY not set")
+                raise EnvironmentError("KISSKI_API_KEY not set")
             self.impl = OpenAIChatImplementation(
                 api_key=key,
                 model_name=self.model_name,

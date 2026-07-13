@@ -1,6 +1,5 @@
 import os
-import importlib
-from typing import Any, Literal
+from typing import Literal
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
@@ -10,21 +9,19 @@ KISSKI_TIMEOUT_ENV = "KISSKI_TIMEOUT_SECONDS"
 KISSKI_TEMPERATURE_ENV = "KISSKI_TEMPERATURE"
 KISSKI_TOP_P_ENV = "KISSKI_TOP_P"
 KISSKI_MAX_TOKENS_ENV = "KISSKI_MAX_TOKENS"
-HAIU_OPENAI_API_KEY_ENV = "HAIU_OPENAI_API_KEY"
-HAIU_OPENAI_BASE_URL_ENV = "HAIU_OPENAI_BASE_URL"
 DEFAULT_KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
 DEFAULT_KISSKI_TIMEOUT_SECONDS = 360.0
 DEFAULT_KISSKI_TEMPERATURE = 0.0
 
 
 def get_kisski_api_key() -> str | None:
-    """Return the KISSKI API key, accepting Haiu/DMW env names as fallback."""
-    return os.getenv(KISSKI_API_KEY_ENV) or os.getenv(HAIU_OPENAI_API_KEY_ENV)
+    """Return the KISSKI API key."""
+    return os.getenv(KISSKI_API_KEY_ENV)
 
 
 def get_kisski_base_url() -> str:
-    """Return the KISSKI base URL, accepting Haiu/DMW env names as fallback."""
-    return os.getenv(KISSKI_BASE_URL_ENV) or os.getenv(HAIU_OPENAI_BASE_URL_ENV) or DEFAULT_KISSKI_BASE_URL
+    """Return the KISSKI base URL."""
+    return os.getenv(KISSKI_BASE_URL_ENV) or DEFAULT_KISSKI_BASE_URL
 
 
 def get_kisski_timeout_seconds() -> float:
@@ -60,53 +57,51 @@ def _get_int_env(name: str) -> int | None:
     return value if value > 0 else None
 
 
-def _get_haiu_llm_spec_value(model_name: str, *names: str) -> Any:
-    try:
-        llm_specs = importlib.import_module("haiu.llm_specs")
-        llm_spec = getattr(llm_specs, "llm_spec")
-        spec = llm_spec(model_name)
-    except Exception:
-        return None
+_KISSKI_GENERATION_PARAMS: dict[str, dict[str, float | int]] = {
+    "apertus-70b-instruct-2509": {"temperature": 0.3, "top_p": 0.9, "max_tokens": 10_000},
+    "deepseek-v4-flash": {"temperature": 0.4, "top_p": 0.9, "max_tokens": 10_000},
+    "devstral-2-123b-instruct-2512": {"temperature": 0.15, "top_p": 1.0, "max_tokens": 20_000},
+    "gemma-4-31b-it": {"temperature": 1.0, "top_p": 0.95, "max_tokens": 10_000},
+    "glm-4.7": {"temperature": 0.7, "top_p": 0.95, "max_tokens": 20_000},
+    "medgemma-27b-it": {"temperature": 0.3, "top_p": 0.9, "max_tokens": 10_000},
+    "meta-llama-3.1-8b-instruct": {"temperature": 0.3, "top_p": 0.9, "max_tokens": 10_000},
+    "mistral-medium-3.5-128b": {"temperature": 0.08, "top_p": 1.0, "max_tokens": 20_000},
+    "openai-gpt-oss-120b": {"temperature": 0.4, "top_p": 0.9, "max_tokens": 10_000},
+    "qwen3-30b-a3b-instruct-2507": {"temperature": 0.7, "top_p": 0.8, "max_tokens": 16_384},
+    "qwen3-coder-next": {"temperature": 0.7, "top_p": 0.8, "max_tokens": 65_536},
+    "qwen3-omni-30b-a3b-instruct": {"temperature": 0.7, "top_p": 0.8, "max_tokens": 16_384},
+    "qwen3.5-122b-a10b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
+    "qwen3.5-397b-a17b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
+    "qwen3.6-27b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
+    "qwen3.6-35b-a3b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
+}
 
-    for name in names:
-        value = getattr(spec, name, None)
-        if value is not None:
-            return value
-    return None
 
-
-def get_kisski_chat_completion_params(model_name: str) -> dict[str, Any]:
+def get_kisski_chat_completion_params(model_name: str) -> dict[str, float | int]:
     """
     Return OpenAI-compatible generation parameters for KISSKI calls.
 
     GTA is the owner of model execution, so this is the single place where
-    KISSKI chat/assistant adapters derive model-call parameters. If haiu specs
-    are installed, their values are used. Environment variables can override
-    them for local experiments.
+    KISSKI chat/assistant adapters derive model-call parameters. GTA owns the
+    defaults; environment variables can override them for local experiments.
     """
     params: dict[str, Any] = {}
 
+    defaults = _KISSKI_GENERATION_PARAMS.get(model_name, {})
     temperature = _get_float_env(KISSKI_TEMPERATURE_ENV)
     if temperature is None:
-        temperature = _get_haiu_llm_spec_value(model_name, "temperature")
-    if temperature is None:
-        temperature = DEFAULT_KISSKI_TEMPERATURE
+        temperature = defaults.get("temperature", DEFAULT_KISSKI_TEMPERATURE)
     params["temperature"] = float(temperature)
 
     top_p = _get_float_env(KISSKI_TOP_P_ENV)
     if top_p is None:
-        top_p = _get_haiu_llm_spec_value(model_name, "top_p", "topP")
+        top_p = defaults.get("top_p")
     if top_p is not None:
         params["top_p"] = float(top_p)
 
     max_tokens = _get_int_env(KISSKI_MAX_TOKENS_ENV)
     if max_tokens is None:
-        max_tokens = _get_haiu_llm_spec_value(
-            model_name,
-            "max_tokens",
-            "max_output_tokens",
-            "output_token_limit",
-        )
+        max_tokens = defaults.get("max_tokens")
     if max_tokens is not None:
         params["max_tokens"] = int(max_tokens)
 
@@ -201,19 +196,22 @@ _GEMINI_MODELS_FULL: dict[str, str] = {
 }
 
 _KISSKI_MODELS_FULL: dict[str, str] = {
-    "mistral-large-3-675b-instruct-2512": "mistral-large-3-675b-instruct-2512",
+    "apertus-70b-instruct-2509": "apertus-70b-instruct-2509",
+    "deepseek-v4-flash": "deepseek-v4-flash",
     "devstral-2-123b-instruct-2512": "devstral-2-123b-instruct-2512",
-    "glm-4.7": "glm-4.7",
-    "gpt-oss-120b": "gpt-oss-120b",
     "gemma-4-31b-it": "gemma-4-31b-it",
-    "gemma-3-27b-it": "gemma-3-27b-it",
+    "glm-4.7": "glm-4.7",
+    "gpt-oss-120b": "openai-gpt-oss-120b",
+    "medgemma-27b-it": "medgemma-27b-it",
     "meta-llama-3.1-8b-instruct": "meta-llama-3.1-8b-instruct",
-    "qwen3.6-35b-a3b": "qwen3.6-35b-a3b",
-    "qwen3.5-397b-a17b": "qwen3.5-397b-a17b",
-    "qwen3.5-122b-a10b": "qwen3.5-122b-a10b",
-    "qwen3.5-27b": "qwen3.5-27b",
+    "mistral-medium-3.5-128b": "mistral-medium-3.5-128b",
     "qwen3-30b-a3b-instruct-2507": "qwen3-30b-a3b-instruct-2507",
-    "qwen3-coder-30b-a3b-instruct": "qwen3-coder-30b-a3b-instruct",
+    "qwen3-coder-next": "qwen3-coder-next",
+    "qwen3-omni-30b-a3b-instruct": "qwen3-omni-30b-a3b-instruct",
+    "qwen3.5-122b-a10b": "qwen3.5-122b-a10b",
+    "qwen3.5-397b-a17b": "qwen3.5-397b-a17b",
+    "qwen3.6-27b": "qwen3.6-27b",
+    "qwen3.6-35b-a3b": "qwen3.6-35b-a3b",
 }
 
 # -----------------------------------------------------------------------------
@@ -261,7 +259,7 @@ _SHORT_TO_FULL_KISSKI: dict[str, str] = {
     "kisski-qwen": "qwen3.6-35b-a3b",
     "kisski-llama": "meta-llama-3.1-8b-instruct",
     "kisski-llama-3.1-8b": "meta-llama-3.1-8b-instruct",
-    "kisski-coder": "qwen3-coder-30b-a3b-instruct",
+    "kisski-coder": "qwen3-coder-next",
 }
 
 # Exported lists for validation/UI

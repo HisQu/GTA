@@ -133,7 +133,7 @@ class AssistantAPIClient:
         elif self.api_type == "kisski":
             api_key = get_kisski_api_key()
             if not api_key:
-                raise EnvironmentError("Environment variable KISSKI_API_KEY or HAIU_OPENAI_API_KEY not set for KISSKI.")
+                raise EnvironmentError("Environment variable KISSKI_API_KEY not set for KISSKI.")
             self.impl = KisskiAssistantImplementation(
                 api_key=api_key,
                 model_name=self.resolved_model_name,

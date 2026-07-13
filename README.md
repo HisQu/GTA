@@ -53,7 +53,7 @@ Für Entwicklung und Tests:
 pip install -e ".[test]"
 ```
 
-Für KISSKI mit Haiu-Modellmetadaten:
+Für KISSKI:
 
 ```bash
 pip install -e ".[kisski]"
@@ -70,10 +70,6 @@ KISSKI_API_KEY=...
 # Optional; Standard ist https://chat-ai.academiccloud.de/v1
 KISSKI_BASE_URL=https://chat-ai.academiccloud.de/v1
 
-# Optional: Haiu/DMW-Kompatibilität.
-# GTA nutzt diese Werte, wenn KISSKI_API_KEY / KISSKI_BASE_URL nicht gesetzt sind.
-HAIU_OPENAI_API_KEY=...
-HAIU_OPENAI_BASE_URL=https://chat-ai.academiccloud.de/v1
 ```
 
 ## Verwendung
@@ -235,19 +231,9 @@ python -m unittest tests/test_gta_clients.py
 python -m pytest
 ```
 
-## KISSKI / Haiu Modelle aktualisieren
+## KISSKI-Modelle aktualisieren
 
-KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. Die statischen Modellnamen in `src/gta/model_definitions.py` orientieren sich an der gepflegten Haiu-Registry:
-
-GTA liest für KISSKI zuerst `KISSKI_API_KEY` / `KISSKI_BASE_URL`. Für DMW-/Haiu-Projekte werden außerdem `HAIU_OPENAI_API_KEY` / `HAIU_OPENAI_BASE_URL` als Fallback unterstützt.
-
-```bash
-git clone --branch refactor/typed_settings https://github.com/HisQu/haiu.git
-# relevante Datei:
-# haiu/src/haiu/llm_specs/registry.py
-```
-
-Die Capability-Limits werden nicht doppelt in GTA gepflegt. Installieren Sie `pip install -e ".[kisski]"`, damit GTA `context_token_limit` und `max_tokens` dynamisch über `haiu.llm_specs.llm_spec()` liest. Die Live-Verfügbarkeit wird weiterhin über KISSKI `/v1/models` geprüft.
+KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. GTA verwaltet Modellnamen, Aufrufparameter und Capability-Limits in `src/gta/model_definitions.py` und `src/gta/capabilities.py`. Die Live-Verfügbarkeit wird über KISSKI `/v1/models` geprüft.
 
 Nützliche Checks nach einer Modellaktualisierung:
 
@@ -284,12 +270,12 @@ Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hi
 | `gemini-2.5-flash` | `gemini-2.5-flash` | Legacy Flash Modell. |
 
 ### KISSKI / AcademicCloud
-*OpenAI-kompatible API; Modellmetadaten werden mit Haiu `refactor/typed_settings` abgeglichen.*
+*OpenAI-kompatible API; Modellmetadaten werden von GTA verwaltet.*
 
 | Kurzname | Vollständiger API-Name | Beschreibung |
 | :--- | :--- | :--- |
-| `kisski` | `qwen3.6-35b-a3b` | Standardmodell nach Haiu-Registry. |
+| `kisski` | `qwen3.6-35b-a3b` | GTA-Standardmodell für KISSKI. |
 | `kisski-default` | `qwen3.6-35b-a3b` | Alias für den KISSKI-Standard. |
 | `kisski-qwen` | `qwen3.6-35b-a3b` | Qwen Default. |
-| `kisski-coder` | `qwen3-coder-30b-a3b-instruct` | Coding-orientiertes Qwen Modell. |
+| `kisski-coder` | `qwen3-coder-next` | Coding-orientiertes Qwen Modell. |
 | `kisski-llama` | `meta-llama-3.1-8b-instruct` | Llama 3.1 8B Instruct. |

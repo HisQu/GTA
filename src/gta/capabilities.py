@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import os
 from dataclasses import dataclass
 from typing import Literal, Optional
@@ -20,7 +19,7 @@ from gta.model_definitions import (
     resolve_model_api,
 )
 
-CapabilitySource = Literal["live", "haiu", "static", "unknown"]
+CapabilitySource = Literal["live", "static", "unknown"]
 ProviderType = Literal["openai", "google", "kisski"]
 
 
@@ -38,8 +37,7 @@ class ModelCapabilities:
 # Values for GPT-5.4 and GPT-5.3 Codex are from the official OpenAI model pages.
 #
 # KISSKI's OpenAI-compatible models endpoint currently exposes model IDs but no
-# token limits. Haiu metadata is preferred when available; these static values
-# are the GTA-owned fallback for registered KISSKI routes.
+# token limits. These GTA-owned values complete the live availability data.
 _KISSKI_128K = (128_000, 65_536, False)
 _KISSKI_128K_8K_OUT = (128_000, 8_192, False)
 _KISSKI_200K_128K_OUT = (200_000, 128_000, False)
@@ -72,19 +70,22 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "models/gemini-flash-latest": (1_048_576, 65_536, True),
     "models/gemini-flash-lite-latest": (1_048_576, 65_536, True),
     "models/gemini-3-pro-image-preview": (131_072, 32_768, False),
-    "mistral-large-3-675b-instruct-2512": _KISSKI_256K,
+    "apertus-70b-instruct-2509": _KISSKI_128K,
+    "deepseek-v4-flash": _KISSKI_128K,
     "devstral-2-123b-instruct-2512": _KISSKI_256K,
-    "glm-4.7": _KISSKI_200K_128K_OUT,
-    "gpt-oss-120b": _KISSKI_128K,
     "gemma-4-31b-it": _KISSKI_256K,
-    "gemma-3-27b-it": _KISSKI_128K_8K_OUT,
+    "glm-4.7": _KISSKI_200K_128K_OUT,
+    "openai-gpt-oss-120b": _KISSKI_128K,
+    "medgemma-27b-it": _KISSKI_128K_8K_OUT,
     "meta-llama-3.1-8b-instruct": _KISSKI_128K,
-    "qwen3.6-35b-a3b": _KISSKI_256K,
-    "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
-    "qwen3.5-122b-a10b": _KISSKI_256K_82K_OUT,
-    "qwen3.5-27b": _KISSKI_256K,
+    "mistral-medium-3.5-128b": _KISSKI_256K,
     "qwen3-30b-a3b-instruct-2507": _KISSKI_256K,
-    "qwen3-coder-30b-a3b-instruct": _KISSKI_256K,
+    "qwen3-coder-next": _KISSKI_256K,
+    "qwen3-omni-30b-a3b-instruct": _KISSKI_256K,
+    "qwen3.5-122b-a10b": _KISSKI_256K_82K_OUT,
+    "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
+    "qwen3.6-27b": _KISSKI_256K,
+    "qwen3.6-35b-a3b": _KISSKI_256K,
 }
 
 
@@ -125,27 +126,6 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
         return None
 
 
-def _fetch_haiu_kisski_capabilities(
-    model_name: str,
-    source: CapabilitySource = "haiu",
-) -> Optional[ModelCapabilities]:
-    try:
-        llm_specs = importlib.import_module("haiu.llm_specs")
-        llm_spec = getattr(llm_specs, "llm_spec")
-        spec = llm_spec(model_name)
-    except Exception:
-        return None
-
-    return ModelCapabilities(
-        model_name=model_name,
-        provider="kisski",
-        context_window_tokens=getattr(spec, "context_token_limit", None),
-        max_output_tokens=getattr(spec, "max_tokens", None),
-        supports_tools=False,
-        source=source,
-    )
-
-
 def _static_model_capabilities(
     model_name: str,
     provider: ProviderType,
@@ -167,10 +147,6 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
         ids = {m.id for m in models.data}
         if model_name not in ids:
             return None
-        haiu_caps = _fetch_haiu_kisski_capabilities(model_name, source="live")
-        if haiu_caps and haiu_caps.context_window_tokens:
-            return haiu_caps
-
         # KISSKI confirms availability but does not expose limits. Fall back to
         # GTA-owned static metadata instead of returning an unusable live shell.
         return _static_model_capabilities(model_name, "kisski") or ModelCapabilities(
@@ -203,11 +179,6 @@ async def get_model_capabilities(
         live_caps = await _fetch_kisski_live_capabilities(resolved_model_name)
         if live_caps:
             return live_caps
-
-    if provider == "kisski":
-        haiu_caps = _fetch_haiu_kisski_capabilities(resolved_model_name)
-        if haiu_caps:
-            return haiu_caps
 
     static_caps = _static_model_capabilities(resolved_model_name, provider)
     if static_caps is not None:

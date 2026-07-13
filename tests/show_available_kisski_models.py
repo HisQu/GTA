@@ -11,7 +11,7 @@ async def list_available_models() -> None:
     load_dotenv()
     api_key = get_kisski_api_key()
     if not api_key:
-        print("ERROR: KISSKI_API_KEY or HAIU_OPENAI_API_KEY not set")
+        print("ERROR: KISSKI_API_KEY not set")
         return
 
     base_url = get_kisski_base_url()
