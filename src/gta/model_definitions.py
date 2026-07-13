@@ -72,12 +72,28 @@ _KISSKI_GENERATION_PARAMS: dict[str, dict[str, float | int]] = {
     "qwen3-omni-30b-a3b-instruct": {"temperature": 0.7, "top_p": 0.8, "max_tokens": 16_384},
     "qwen3.5-122b-a10b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
     "qwen3.5-397b-a17b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
-    "qwen3.6-27b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
-    "qwen3.6-35b-a3b": {"temperature": 0.6, "top_p": 0.95, "max_tokens": 25_600},
+    "qwen3.6-27b": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "min_p": 0.0,
+        "top_k": 20,
+        "frequency_penalty": 0.0,
+        "presence_penalty": 0.0,
+        "max_tokens": 25_600,
+    },
+    "qwen3.6-35b-a3b": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "min_p": 0.0,
+        "top_k": 20,
+        "frequency_penalty": 0.0,
+        "presence_penalty": 0.0,
+        "max_tokens": 25_600,
+    },
 }
 
 
-def get_kisski_chat_completion_params(model_name: str) -> dict[str, float | int]:
+def get_kisski_chat_completion_params(model_name: str) -> dict[str, object]:
     """
     Return OpenAI-compatible generation parameters for KISSKI calls.
 
@@ -85,9 +101,20 @@ def get_kisski_chat_completion_params(model_name: str) -> dict[str, float | int]
     KISSKI chat/assistant adapters derive model-call parameters. GTA owns the
     defaults; environment variables can override them for local experiments.
     """
-    params: dict[str, Any] = {}
-
     defaults = _KISSKI_GENERATION_PARAMS.get(model_name, {})
+    params: dict[str, object] = {
+        key: value
+        for key, value in defaults.items()
+        if key not in {"min_p", "top_k"}
+    }
+    provider_params = {
+        key: defaults[key]
+        for key in ("min_p", "top_k")
+        if key in defaults
+    }
+    if provider_params:
+        params["extra_body"] = provider_params
+
     temperature = _get_float_env(KISSKI_TEMPERATURE_ENV)
     if temperature is None:
         temperature = defaults.get("temperature", DEFAULT_KISSKI_TEMPERATURE)

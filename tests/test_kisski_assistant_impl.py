@@ -98,6 +98,21 @@ class TestKisskiChatFacade(unittest.TestCase):
         self.assertEqual(call_kwargs["top_p"], 0.9)
         self.assertEqual(call_kwargs["max_tokens"], 1234)
 
+    def test_qwen_36_27b_uses_registered_sampling_parameters(self) -> None:
+        from gta.model_definitions import get_kisski_chat_completion_params
+
+        self.assertEqual(
+            get_kisski_chat_completion_params("qwen3.6-27b"),
+            {
+                "temperature": 0.6,
+                "top_p": 0.95,
+                "frequency_penalty": 0.0,
+                "presence_penalty": 0.0,
+                "max_tokens": 25_600,
+                "extra_body": {"min_p": 0.0, "top_k": 20},
+            },
+        )
+
     def test_chat_client_raises_structured_timeout_without_retrying(self) -> None:
         fake_client = MagicMock()
         fake_client.chat.completions.create = AsyncMock(
