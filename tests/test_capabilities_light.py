@@ -33,6 +33,11 @@ class TestModelDefinitionAliases(unittest.TestCase):
         self.assertEqual(provider, "kisski")
         self.assertEqual(resolved_name, "deepseek-v4-flash")
 
+    def test_lmstudio_qwen_model_id_is_resolved(self) -> None:
+        resolved_name, provider = resolve_model_api("qwen/qwen3.6-27b")
+        self.assertEqual(provider, "kisski")
+        self.assertEqual(resolved_name, "qwen/qwen3.6-27b")
+
     def test_gpt_oss_alias_resolves_to_live_kisski_id(self) -> None:
         resolved_name, provider = resolve_model_api("gpt-oss-120b")
         self.assertEqual(provider, "kisski")
@@ -52,7 +57,10 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
     async def test_list_available_models_uses_gemini_generation_filter(self) -> None:
         fake_model_good = MagicMock()
         fake_model_good.name = "models/gemini-3.1-pro-preview"
-        fake_model_good.supported_generation_methods = ["generateContent", "countTokens"]
+        fake_model_good.supported_generation_methods = [
+            "generateContent",
+            "countTokens",
+        ]
 
         fake_model_skip = MagicMock()
         fake_model_skip.name = "models/not-generative"
@@ -61,8 +69,9 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_client = MagicMock()
         fake_client.models.list.return_value = [fake_model_good, fake_model_skip]
 
-        with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
-            "gta.capabilities.genai.Client", return_value=fake_client
+        with (
+            patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False),
+            patch("gta.capabilities.genai.Client", return_value=fake_client),
         ):
             result = await list_available_models(provider="google")
 
@@ -80,8 +89,9 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_openai_client.models.list = AsyncMock(return_value=fake_list_response)
         fake_openai_client.close = AsyncMock()
 
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "x"}, clear=False), patch(
-            "gta.capabilities.AsyncOpenAI", return_value=fake_openai_client
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "x"}, clear=False),
+            patch("gta.capabilities.AsyncOpenAI", return_value=fake_openai_client),
         ):
             result = await list_available_models(provider="openai")
 
@@ -108,12 +118,26 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.max_output_tokens, 65_536)
         self.assertEqual(caps.source, "static")
 
-    async def test_kisski_registered_models_have_gta_static_capability_fallback(self) -> None:
+    async def test_kisski_registered_models_have_gta_static_capability_fallback(
+        self,
+    ) -> None:
         caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=False)
 
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)
         self.assertEqual(caps.max_output_tokens, 81_920)
+        self.assertEqual(caps.supports_tools, False)
+        self.assertEqual(caps.source, "static")
+
+    async def test_lmstudio_qwen_uses_qwen36_static_limits(self) -> None:
+        caps = await get_model_capabilities(
+            "qwen/qwen3.6-27b",
+            prefer_live=False,
+        )
+
+        self.assertEqual(caps.provider, "kisski")
+        self.assertEqual(caps.context_window_tokens, 262_144)
+        self.assertEqual(caps.max_output_tokens, 65_536)
         self.assertEqual(caps.supports_tools, False)
         self.assertEqual(caps.source, "static")
 
@@ -141,8 +165,9 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_kisski_client.models.list = AsyncMock(return_value=fake_list_response)
         fake_kisski_client.close = AsyncMock()
 
-        with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
-            "gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client
+        with (
+            patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False),
+            patch("gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client),
         ):
             caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=True)
 
@@ -152,7 +177,9 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.supports_tools, False)
         self.assertEqual(caps.source, "static")
 
-    async def test_list_available_models_kisski_uses_openai_compatible_models_endpoint(self) -> None:
+    async def test_list_available_models_kisski_uses_openai_compatible_models_endpoint(
+        self,
+    ) -> None:
         fake_list_response = MagicMock()
         fake_list_response.data = [
             MagicMock(id="meta-llama-3.1-8b-instruct"),
@@ -163,14 +190,23 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_kisski_client.models.list = AsyncMock(return_value=fake_list_response)
         fake_kisski_client.close = AsyncMock()
 
-        with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
-            "gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client
-        ) as openai_ctor:
+        with (
+            patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False),
+            patch(
+                "gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client
+            ) as openai_ctor,
+        ):
             result = await list_available_models(provider="kisski")
 
-        self.assertEqual(result["kisski"], ["meta-llama-3.1-8b-instruct", "qwen2.5-coder-32b-instruct"])
+        self.assertEqual(
+            result["kisski"],
+            ["meta-llama-3.1-8b-instruct", "qwen2.5-coder-32b-instruct"],
+        )
         openai_ctor.assert_called_once()
-        self.assertEqual(str(openai_ctor.call_args.kwargs["base_url"]), "https://chat-ai.academiccloud.de/v1")
+        self.assertEqual(
+            str(openai_ctor.call_args.kwargs["base_url"]),
+            "https://chat-ai.academiccloud.de/v1",
+        )
         fake_kisski_client.close.assert_awaited_once()
 
 

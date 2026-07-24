@@ -86,6 +86,7 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
     "qwen3.6-27b": _KISSKI_256K,
     "qwen3.6-35b-a3b": _KISSKI_256K,
+    "qwen/qwen3.6-27b": _KISSKI_256K,
 }
 
 
@@ -105,7 +106,9 @@ def _to_model_capabilities(
     )
 
 
-async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
+async def _fetch_gemini_live_capabilities(
+    model_name: str,
+) -> Optional[ModelCapabilities]:
     api_key = os.getenv(GOOGLE_API_KEY_ENV)
     if not api_key:
         return None
@@ -113,7 +116,9 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
     try:
         client = genai.Client(api_key=api_key)
         model = await client.aio.models.get(model=model_name)
-        methods = getattr(model, "supported_generation_methods", []) or getattr(model, "supported_actions", [])
+        methods = getattr(model, "supported_generation_methods", []) or getattr(
+            model, "supported_actions", []
+        )
         return ModelCapabilities(
             model_name=model_name,
             provider="google",
@@ -136,7 +141,9 @@ def _static_model_capabilities(
     return _to_model_capabilities(model_name, provider, "static", static_raw)
 
 
-async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
+async def _fetch_kisski_live_capabilities(
+    model_name: str,
+) -> Optional[ModelCapabilities]:
     api_key = get_kisski_api_key()
     if not api_key:
         return None
@@ -198,13 +205,26 @@ async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
 ) -> list[ModelCapabilities]:
-    all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values(), *_KISSKI_MODELS_FULL.values()]))
+    all_models = list(
+        dict.fromkeys(
+            [
+                *_OPENAI_MODELS_FULL.values(),
+                *_GEMINI_MODELS_FULL.values(),
+                *_KISSKI_MODELS_FULL.values(),
+            ]
+        )
+    )
     return await asyncio.gather(
-        *(get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models)
+        *(
+            get_model_capabilities(model_name, prefer_live=prefer_live)
+            for model_name in all_models
+        )
     )
 
 
-async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
+async def list_available_models(
+    provider: Optional[ProviderType] = None,
+) -> dict[ProviderType, list[str]]:
     """
     Lists model IDs available to the current API keys.
     """
@@ -226,7 +246,10 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 result["openai"] = sorted(
                     model_id
                     for model_id in ids
-                    if any(prefix in model_id for prefix in ("gpt-", "o1-", "o3-", "chatgpt"))
+                    if any(
+                        prefix in model_id
+                        for prefix in ("gpt-", "o1-", "o3-", "chatgpt")
+                    )
                 )
             finally:
                 await client.close()
@@ -234,13 +257,14 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if "google" in providers:
         google_key = os.getenv(GOOGLE_API_KEY_ENV)
         if google_key:
+
             def _list_google_generate_models() -> list[str]:
                 client = genai.Client(api_key=google_key)
                 ids: list[str] = []
                 for model in client.models.list():
-                    methods = getattr(model, "supported_generation_methods", []) or getattr(
-                        model, "supported_actions", []
-                    )
+                    methods = getattr(
+                        model, "supported_generation_methods", []
+                    ) or getattr(model, "supported_actions", [])
                     if "generateContent" in methods:
                         ids.append(model.name)
                 return sorted(set(ids))
@@ -250,7 +274,9 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if "kisski" in providers:
         kisski_key = get_kisski_api_key()
         if kisski_key:
-            client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
+            client = AsyncOpenAI(
+                api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0
+            )
             try:
                 models = await client.models.list()
                 result["kisski"] = sorted({m.id for m in models.data})
