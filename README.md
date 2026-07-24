@@ -69,8 +69,16 @@ GOOGLE_API_KEY=AIzaSy...
 KISSKI_API_KEY=...
 # Optional; Standard ist https://chat-ai.academiccloud.de/v1
 KISSKI_BASE_URL=https://chat-ai.academiccloud.de/v1
+# Optional; begrenzt die angeforderten Completion-Tokens
+KISSKI_MAX_TOKENS=20000
 
 ```
+
+Wenn KISSKI meldet, dass Prompt und angeforderte Completion das
+Kontextfenster überschreiten, reduziert der Assistant Client die
+Completion-Grenze in begrenzten 4.096-Token-Schritten. Die tatsächlich
+verwendeten Parameter und alle Anpassungen stehen anschließend in
+`RunResult.metadata`.
 
 ## Verwendung
 
