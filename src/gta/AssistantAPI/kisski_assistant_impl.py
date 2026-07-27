@@ -140,12 +140,22 @@ class KisskiAssistantImplementation:
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
 
+    @staticmethod
+    def _local_provider_model(model: str, base_url: str) -> str:
+        """Map a GTA alias to the model ID exposed by a local OpenAI server."""
+        local_model_id = os.getenv("LMSTUDIO_MODEL_ID", "").strip()
+        if local_model_id and any(
+            host in base_url.lower() for host in ("127.0.0.1", "localhost", "172.20.")
+        ):
+            return local_model_id
+        return model
+
     async def initialize(self) -> None:
         logger.info("Initialized KISSKI impl with local assistant ID %s", self.local_assistant_id)
 
     async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
-        self.current_model_name = model
+        self.current_model_name = self._local_provider_model(model, base_url=self.client.base_url)
         assistant_config = {
             "id": self.local_assistant_id,
             "name": name,
