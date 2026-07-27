@@ -155,7 +155,9 @@ class KisskiAssistantImplementation:
 
     async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
-        self.current_model_name = self._local_provider_model(model, base_url=self.client.base_url)
+        self.current_model_name = self._local_provider_model(
+            model, base_url=str(self.client.base_url)
+        )
         assistant_config = {
             "id": self.local_assistant_id,
             "name": name,
