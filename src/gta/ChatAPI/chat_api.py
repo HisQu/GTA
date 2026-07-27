@@ -58,6 +58,7 @@ class ChatAPIClient:
         load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
         self.model_name, self.api_type = resolve_model_api(model)
+        resolved_model_name = self.model_name
         self.prompt = prompt
 
         self._closed = False
@@ -90,6 +91,13 @@ class ChatAPIClient:
             key = get_kisski_api_key()
             if not key:
                 raise EnvironmentError("KISSKI_API_KEY not set")
+            local_model_id = os.getenv("LMSTUDIO_MODEL_ID", "").strip()
+            kisski_base_url = get_kisski_base_url().lower()
+            if local_model_id and any(
+                host in kisski_base_url
+                for host in ("127.0.0.1", "localhost", "172.20.")
+            ):
+                self.model_name = local_model_id
             self.impl = OpenAIChatImplementation(
                 api_key=key,
                 model_name=self.model_name,
@@ -100,7 +108,9 @@ class ChatAPIClient:
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
                 auto_close=False,
-                completion_params=get_kisski_chat_completion_params(self.model_name),
+                completion_params=get_kisski_chat_completion_params(
+                    resolved_model_name
+                ),
                 provider_name="KISSKI",
             )
         else:
