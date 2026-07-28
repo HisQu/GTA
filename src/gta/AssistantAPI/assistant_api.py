@@ -9,7 +9,7 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
-from typing import Any, Optional, Union
+from typing import Any, Optional, Union, cast
 
 from gta.model_definitions import (
     resolve_model_api,
@@ -245,7 +245,22 @@ class AssistantAPIClient:
         logger.info(f"Started new thread: '{self.thread_id}'")
         return self.thread_id # type: ignore
 
-    async def start_run(self, user_message: str, previous_conversation: Optional[list[dict[str, str]]] = None) -> str:
+    async def start_run(
+        self,
+        user_message: str,
+        previous_conversation: Optional[list[dict[str, str]]] = None,
+        *,
+        max_tokens: int | None = None,
+        generation_budget: dict[str, Any] | None = None,
+    ) -> str:
+        """Start one assistant request.
+
+        :param user_message: New user message.
+        :param previous_conversation: Optional history hydration request.
+        :param max_tokens: KISSKI-only request-local completion cap.
+        :param generation_budget: KISSKI-only predictive budget audit record.
+        :return: Provider run identifier.
+        """
         if not self.thread_id:
             raise RuntimeError("No active thread. Call start_new_thread() or init_assistant() first.")
         if previous_conversation:
@@ -254,7 +269,24 @@ class AssistantAPIClient:
             logger.warning("'previous_conversation' argument in start_run is not fully supported for hydrating arbitrary history in this facade version.")
 
         logger.info(f"Starting run in thread '{self.thread_id}' with message: '{user_message[:50]}...'")
-        self.last_run_obj = await self.impl.submit_message_to_assistant(user_message, self.thread_id)
+        if self.api_type == "kisski":
+            kisski_impl = cast(KisskiAssistantImplementation, self.impl)
+            self.last_run_obj = await kisski_impl.submit_message_to_assistant(
+                user_message,
+                self.thread_id,
+                max_tokens=max_tokens,
+                generation_budget=generation_budget,
+            )
+        else:
+            if max_tokens is not None or generation_budget is not None:
+                raise ValueError(
+                    "Request-local generation budgets are supported only "
+                    "by the KISSKI assistant adapter."
+                )
+            self.last_run_obj = await self.impl.submit_message_to_assistant(
+                user_message,
+                self.thread_id,
+            )
 
         logger.info(f"Run '{self.last_run_obj.id}' started with status '{self.last_run_obj.status}'.")
         return self.last_run_obj.id
