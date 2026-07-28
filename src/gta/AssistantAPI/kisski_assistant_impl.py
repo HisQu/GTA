@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -12,6 +13,7 @@ from openai import (
     APIConnectionError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     InternalServerError,
     RateLimitError,
 )
@@ -30,6 +32,16 @@ _KISSKI_RETRYABLE = (
     InternalServerError,
     APIConnectionError,
 )
+_CONTEXT_OVERFLOW_PATTERN = re.compile(
+    r"maximum context length is (?P<context>[\d,]+) tokens.*?"
+    r"requested (?P<output>[\d,]+) output tokens.*?"
+    r"prompt contains at least (?P<input>[\d,]+) input tokens",
+    flags=re.IGNORECASE | re.DOTALL,
+)
+_CONTEXT_OUTPUT_SAFETY_TOKENS = 1024
+_CONTEXT_OUTPUT_REDUCTION_TOKENS = 4096
+_MIN_CONTEXT_ADJUSTED_OUTPUT_TOKENS = 512
+_MAX_CONTEXT_ADJUSTMENTS = 4
 
 
 def _log_kisski_backoff(details: dict) -> None:
@@ -40,6 +52,57 @@ def _log_kisski_backoff(details: dict) -> None:
         details.get("exception"),
         details["wait"],
     )
+
+
+def _adjust_context_overflow_params(
+    exc: BadRequestError,
+    params: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, int]] | None:
+    """Reduce the output cap when KISSKI reports exact prompt overflow.
+
+    The provider is authoritative for its chat-template token count. A small
+    reserve keeps the corrected request below the boundary even if wrapper
+    tokens differ between validation and execution.
+
+    :param exc: Non-transient provider rejection.
+    :param params: Completion parameters used by the rejected request.
+    :return: Adjusted parameters and audit metadata, or ``None`` when the
+        rejection is unrelated or leaves no useful output budget.
+    """
+    match = _CONTEXT_OVERFLOW_PATTERN.search(str(exc))
+    requested_max_tokens = params.get("max_tokens")
+    if match is None or not isinstance(requested_max_tokens, int):
+        return None
+
+    context_tokens = int(match.group("context").replace(",", ""))
+    input_tokens = int(match.group("input").replace(",", ""))
+    available_tokens = (
+        context_tokens - input_tokens - _CONTEXT_OUTPUT_SAFETY_TOKENS
+    )
+    adjusted_max_tokens = min(requested_max_tokens, available_tokens)
+    adjusted_max_tokens = min(
+        adjusted_max_tokens,
+        requested_max_tokens - _CONTEXT_OUTPUT_REDUCTION_TOKENS,
+    )
+    if (
+        adjusted_max_tokens >= requested_max_tokens
+        or adjusted_max_tokens < _MIN_CONTEXT_ADJUSTED_OUTPUT_TOKENS
+    ):
+        return None
+
+    adjusted_params = dict(params)
+    adjusted_params["max_tokens"] = adjusted_max_tokens
+    return adjusted_params, {
+        "context_tokens": context_tokens,
+        "input_tokens": input_tokens,
+        "provider_reported_output_tokens": int(
+            match.group("output").replace(",", "")
+        ),
+        "requested_max_tokens": requested_max_tokens,
+        "effective_max_tokens": adjusted_max_tokens,
+        "reduction_tokens": requested_max_tokens - adjusted_max_tokens,
+        "safety_tokens": _CONTEXT_OUTPUT_SAFETY_TOKENS,
+    }
 
 
 class KisskiAssistantImplementation:
@@ -77,12 +140,24 @@ class KisskiAssistantImplementation:
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
 
+    @staticmethod
+    def _local_provider_model(model: str, base_url: str) -> str:
+        """Map a GTA alias to the model ID exposed by a local OpenAI server."""
+        local_model_id = os.getenv("LMSTUDIO_MODEL_ID", "").strip()
+        if local_model_id and any(
+            host in base_url.lower() for host in ("127.0.0.1", "localhost", "172.20.")
+        ):
+            return local_model_id
+        return model
+
     async def initialize(self) -> None:
         logger.info("Initialized KISSKI impl with local assistant ID %s", self.local_assistant_id)
 
     async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
-        self.current_model_name = model
+        self.current_model_name = self._local_provider_model(
+            model, base_url=str(self.client.base_url)
+        )
         assistant_config = {
             "id": self.local_assistant_id,
             "name": name,
@@ -131,6 +206,10 @@ class KisskiAssistantImplementation:
             raise ValueError("No active thread")
 
         messages = self._make_messages(active_thread_id, message_content)
+        completion_params = get_kisski_chat_completion_params(
+            self.current_model_name
+        )
+        context_adjustments: list[dict[str, int]] = []
 
         @backoff.on_exception(
             backoff.expo,
@@ -140,18 +219,39 @@ class KisskiAssistantImplementation:
             on_backoff=_log_kisski_backoff,
         )
         async def _call() -> Any:
-            try:
-                return await self.client.chat.completions.create(
-                    model=self.current_model_name,
-                    messages=messages,
-                    **get_kisski_chat_completion_params(self.current_model_name),
-                )
-            except APITimeoutError as exc:
-                raise ProviderRequestTimeoutError(
-                    provider="KISSKI",
-                    model=self.current_model_name,
-                    timeout_seconds=self.timeout_seconds,
-                ) from exc
+            nonlocal completion_params
+            while True:
+                try:
+                    return await self.client.chat.completions.create(
+                        model=self.current_model_name,
+                        messages=messages,
+                        **completion_params,
+                    )
+                except APITimeoutError as exc:
+                    raise ProviderRequestTimeoutError(
+                        provider="KISSKI",
+                        model=self.current_model_name,
+                        timeout_seconds=self.timeout_seconds,
+                    ) from exc
+                except BadRequestError as exc:
+                    if len(context_adjustments) >= _MAX_CONTEXT_ADJUSTMENTS:
+                        raise
+                    adjustment = _adjust_context_overflow_params(
+                        exc,
+                        completion_params,
+                    )
+                    if adjustment is None:
+                        raise
+                    completion_params, adjustment_metadata = adjustment
+                    context_adjustments.append(adjustment_metadata)
+                    logger.warning(
+                        "KISSKI context overflow for model '%s': reducing "
+                        "max_tokens from %d to %d with %d safety tokens.",
+                        self.current_model_name,
+                        adjustment_metadata["requested_max_tokens"],
+                        adjustment_metadata["effective_max_tokens"],
+                        adjustment_metadata["safety_tokens"],
+                    )
 
         response = await _call()
         response_text = response.choices[0].message.content or ""
@@ -163,6 +263,13 @@ class KisskiAssistantImplementation:
             status="completed",
             model=getattr(response, "model", self.current_model_name),
             usage=getattr(response, "usage", None),
+            metadata={
+                "completion_params": completion_params,
+                "context_window_adjustment": (
+                    context_adjustments[-1] if context_adjustments else None
+                ),
+                "context_window_adjustments": context_adjustments,
+            },
         )
         return self.last_run
 

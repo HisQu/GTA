@@ -13,6 +13,7 @@ class RunResult:
     model: Optional[str] = None
     usage: Optional[Any] = None
     output: Optional[Any] = None
+    metadata: Optional[dict[str, Any]] = None
 
     def __getitem__(self, key: str) -> Any:
         """Backward-compatible dict-style access (e.g. run["status"])."""

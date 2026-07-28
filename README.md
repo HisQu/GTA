@@ -69,8 +69,16 @@ GOOGLE_API_KEY=AIzaSy...
 KISSKI_API_KEY=...
 # Optional; Standard ist https://chat-ai.academiccloud.de/v1
 KISSKI_BASE_URL=https://chat-ai.academiccloud.de/v1
+# Optional; begrenzt die angeforderten Completion-Tokens
+KISSKI_MAX_TOKENS=20000
 
 ```
+
+Wenn KISSKI meldet, dass Prompt und angeforderte Completion das
+Kontextfenster überschreiten, reduziert der Assistant Client die
+Completion-Grenze in begrenzten 4.096-Token-Schritten. Die tatsächlich
+verwendeten Parameter und alle Anpassungen stehen anschließend in
+`RunResult.metadata`.
 
 ## Verwendung
 
@@ -235,6 +243,11 @@ python -m pytest
 
 KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. GTA verwaltet Modellnamen, Aufrufparameter und Capability-Limits in `src/gta/model_definitions.py` und `src/gta/capabilities.py`. Die Live-Verfügbarkeit wird über KISSKI `/v1/models` geprüft.
 
+Für einen OpenAI-kompatiblen LM-Studio-Endpunkt kann
+`KISSKI_BASE_URL` auf dessen `/v1`-URL zeigen. Der lokale
+Qwen3.6-27B-Eintrag verwendet den von LM Studio gemeldeten vollständigen
+Modellnamen `qwen/qwen3.6-27b`.
+
 Nützliche Checks nach einer Modellaktualisierung:
 
 ```bash
@@ -277,5 +290,6 @@ Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hi
 | `kisski` | `qwen3.6-35b-a3b` | GTA-Standardmodell für KISSKI. |
 | `kisski-default` | `qwen3.6-35b-a3b` | Alias für den KISSKI-Standard. |
 | `kisski-qwen` | `qwen3.6-35b-a3b` | Qwen Default. |
+| `qwen/qwen3.6-27b` | `qwen/qwen3.6-27b` | Vollständiger LM-Studio-Modellname für Qwen3.6 27B. |
 | `kisski-coder` | `qwen3-coder-next` | Coding-orientiertes Qwen Modell. |
 | `kisski-llama` | `meta-llama-3.1-8b-instruct` | Llama 3.1 8B Instruct. |

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-from openai import APITimeoutError
+from openai import APITimeoutError, BadRequestError
 
 project_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(project_root / "src"))
@@ -231,6 +231,149 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exc.exception.model, "qwen3.5-397b-a17b")
         self.assertEqual(exc.exception.timeout_seconds, 12.0)
         fake_client.chat.completions.create.assert_awaited_once()
+
+    async def test_submit_message_reduces_output_cap_after_context_overflow(
+        self,
+    ) -> None:
+        overflow = BadRequestError(
+            message=(
+                "This model's maximum context length is 262144 tokens. "
+                "However, you requested 25600 output tokens and your prompt "
+                "contains at least 236545 input tokens."
+            ),
+            response=MagicMock(status_code=400, headers={}),
+            body={"error": {"code": 400}},
+        )
+        fake_response = MagicMock()
+        fake_response.id = "chatcmpl-adjusted"
+        fake_response.model = "qwen3.5-397b-a17b"
+        fake_response.usage = {"total_tokens": 9}
+        fake_response.choices = [
+            MagicMock(message=MagicMock(content="Adjusted response"))
+        ]
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = AsyncMock(
+            side_effect=[overflow, fake_response]
+        )
+        fake_client.close = AsyncMock()
+
+        with patch(
+            "gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI",
+            return_value=fake_client,
+        ):
+            impl = KisskiAssistantImplementation(
+                api_key="key",
+                model_name="qwen3.5-397b-a17b",
+                base_url="https://example.test/v1",
+            )
+            _, thread_id = await impl.create_assistant(
+                "Test",
+                "Answer briefly.",
+                impl.current_model_name,
+            )
+            run = await impl.submit_message_to_assistant(
+                "Say hello.",
+                thread_id,
+            )
+
+        self.assertEqual(fake_client.chat.completions.create.await_count, 2)
+        first_call, second_call = (
+            fake_client.chat.completions.create.await_args_list
+        )
+        self.assertEqual(first_call.kwargs["max_tokens"], 25_600)
+        self.assertEqual(second_call.kwargs["max_tokens"], 21_504)
+        assert run.metadata is not None
+        expected_adjustment = {
+            "context_tokens": 262_144,
+            "input_tokens": 236_545,
+            "provider_reported_output_tokens": 25_600,
+            "requested_max_tokens": 25_600,
+            "effective_max_tokens": 21_504,
+            "reduction_tokens": 4_096,
+            "safety_tokens": 1_024,
+        }
+        self.assertEqual(
+            run.metadata["context_window_adjustment"],
+            expected_adjustment,
+        )
+        self.assertEqual(
+            run.metadata["context_window_adjustments"],
+            [expected_adjustment],
+        )
+
+    async def test_submit_message_handles_moving_context_lower_bound(
+        self,
+    ) -> None:
+        first_overflow = BadRequestError(
+            message=(
+                "This model's maximum context length is 262144 tokens. "
+                "However, you requested 20000 output tokens and your prompt "
+                "contains at least 242145 input tokens."
+            ),
+            response=MagicMock(status_code=400, headers={}),
+            body={"error": {"code": 400}},
+        )
+        second_overflow = BadRequestError(
+            message=(
+                "This model's maximum context length is 262144 tokens. "
+                "However, you requested 15904 output tokens and your prompt "
+                "contains at least 246241 input tokens."
+            ),
+            response=MagicMock(status_code=400, headers={}),
+            body={"error": {"code": 400}},
+        )
+        fake_response = MagicMock(
+            id="chatcmpl-adjusted-twice",
+            model="qwen3.5-397b-a17b",
+            usage={"total_tokens": 9},
+            choices=[
+                MagicMock(message=MagicMock(content="Adjusted response"))
+            ],
+        )
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = AsyncMock(
+            side_effect=[first_overflow, second_overflow, fake_response]
+        )
+        fake_client.close = AsyncMock()
+
+        with (
+            patch.dict(os.environ, {"KISSKI_MAX_TOKENS": "20000"}),
+            patch(
+                "gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI",
+                return_value=fake_client,
+            ),
+        ):
+            impl = KisskiAssistantImplementation(
+                api_key="key",
+                model_name="qwen3.5-397b-a17b",
+                base_url="https://example.test/v1",
+            )
+            _, thread_id = await impl.create_assistant(
+                "Test",
+                "Answer briefly.",
+                impl.current_model_name,
+            )
+            run = await impl.submit_message_to_assistant(
+                "Say hello.",
+                thread_id,
+            )
+
+        calls = fake_client.chat.completions.create.await_args_list
+        self.assertEqual(
+            [call.kwargs["max_tokens"] for call in calls],
+            [20_000, 15_904, 11_808],
+        )
+        assert run.metadata is not None
+        self.assertEqual(
+            len(run.metadata["context_window_adjustments"]),
+            2,
+        )
+        self.assertEqual(
+            run.metadata["context_window_adjustment"][
+                "effective_max_tokens"
+            ],
+            11_808,
+        )
 
 
 if __name__ == "__main__":
