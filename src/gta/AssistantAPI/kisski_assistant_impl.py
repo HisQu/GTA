@@ -76,9 +76,7 @@ def _adjust_context_overflow_params(
 
     context_tokens = int(match.group("context").replace(",", ""))
     input_tokens = int(match.group("input").replace(",", ""))
-    available_tokens = (
-        context_tokens - input_tokens - _CONTEXT_OUTPUT_SAFETY_TOKENS
-    )
+    available_tokens = context_tokens - input_tokens - _CONTEXT_OUTPUT_SAFETY_TOKENS
     adjusted_max_tokens = min(requested_max_tokens, available_tokens)
     adjusted_max_tokens = min(
         adjusted_max_tokens,
@@ -95,14 +93,78 @@ def _adjust_context_overflow_params(
     return adjusted_params, {
         "context_tokens": context_tokens,
         "input_tokens": input_tokens,
-        "provider_reported_output_tokens": int(
-            match.group("output").replace(",", "")
-        ),
+        "provider_reported_output_tokens": int(match.group("output").replace(",", "")),
         "requested_max_tokens": requested_max_tokens,
         "effective_max_tokens": adjusted_max_tokens,
         "reduction_tokens": requested_max_tokens - adjusted_max_tokens,
         "safety_tokens": _CONTEXT_OUTPUT_SAFETY_TOKENS,
     }
+
+
+def _response_finish_reason(response: Any) -> str | None:
+    """Read the OpenAI-compatible finish reason at the provider boundary.
+
+    :param response: Provider response object.
+    :return: String finish reason, if the provider returned one.
+    """
+    # !! Provider SDK response objects are intentionally dynamic here.
+    choices = getattr(response, "choices", None)
+    if not choices:
+        return None
+    finish_reason = getattr(choices[0], "finish_reason", None)
+    return finish_reason if isinstance(finish_reason, str) else None
+
+
+def _provider_prompt_tokens(response: Any) -> int | None:
+    """Read provider prompt usage from mapping or SDK response objects.
+
+    :param response: Provider response object.
+    :return: Provider-reported prompt tokens, if available.
+    """
+    # !! Provider SDK usage objects are intentionally dynamic here.
+    usage = getattr(response, "usage", None)
+    if isinstance(usage, dict):
+        prompt_tokens = usage.get("prompt_tokens")
+    else:
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+    return prompt_tokens if isinstance(prompt_tokens, int) else None
+
+
+def _complete_generation_budget(
+    generation_budget: dict[str, Any] | None,
+    *,
+    completion_params: dict[str, Any],
+    response: Any,
+    context_adjustments: list[dict[str, int]],
+) -> dict[str, Any] | None:
+    """Complete a caller-provided predictive budget with provider metadata.
+
+    :param generation_budget: Predictive request record, if supplied.
+    :param completion_params: Final provider parameters after retries.
+    :param response: Successful provider response.
+    :param context_adjustments: Overflow retry audit records.
+    :return: Completed generation budget, if supplied by the caller.
+    """
+    if generation_budget is None:
+        return None
+    completed = dict(generation_budget)
+    effective = completion_params.get("max_tokens")
+    requested = completed.get("requested_max_output_tokens")
+    finish_reason = _response_finish_reason(response)
+    completed.update(
+        {
+            "effective_max_output_tokens": effective,
+            "provider_prompt_tokens": _provider_prompt_tokens(response),
+            "finish_reason": finish_reason,
+            "output_truncated": (
+                None if finish_reason is None else finish_reason == "length"
+            ),
+            "adjustments": list(context_adjustments),
+        }
+    )
+    if isinstance(effective, int) and isinstance(requested, int):
+        completed["output_constrained"] = effective < requested
+    return completed
 
 
 class KisskiAssistantImplementation:
@@ -132,7 +194,9 @@ class KisskiAssistantImplementation:
         )
         self.initial_model_name = model_name
         self.current_model_name = model_name
-        self.local_assistant_id = assistant_id or f"local_kisski_asst_{uuid.uuid4().hex}"
+        self.local_assistant_id = (
+            assistant_id or f"local_kisski_asst_{uuid.uuid4().hex}"
+        )
         self.system_instruction: Optional[str] = None
         self.thread_id: Optional[str] = None
         self.history: dict[str, list[dict[str, Any]]] = {}
@@ -151,9 +215,14 @@ class KisskiAssistantImplementation:
         return model
 
     async def initialize(self) -> None:
-        logger.info("Initialized KISSKI impl with local assistant ID %s", self.local_assistant_id)
+        logger.info(
+            "Initialized KISSKI impl with local assistant ID %s",
+            self.local_assistant_id,
+        )
 
-    async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[dict[str, Any], str]:
+    async def create_assistant(
+        self, name: str, instructions: str, model: str
+    ) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
         self.current_model_name = self._local_provider_model(
             model, base_url=str(self.client.base_url)
@@ -180,7 +249,9 @@ class KisskiAssistantImplementation:
             self.thread_id = None
         return True
 
-    def _log_message(self, thread_id: str, role: str, content: str, annotations: list | None = None) -> None:
+    def _log_message(
+        self, thread_id: str, role: str, content: str, annotations: list | None = None
+    ) -> None:
         self.history.setdefault(thread_id, []).append(
             {
                 "role": role,
@@ -190,7 +261,9 @@ class KisskiAssistantImplementation:
             }
         )
 
-    def _make_messages(self, thread_id: str, message_content: str) -> list[dict[str, str]]:
+    def _make_messages(
+        self, thread_id: str, message_content: str
+    ) -> list[dict[str, str]]:
         messages: list[dict[str, str]] = []
         if self.system_instruction:
             messages.append({"role": "system", "content": self.system_instruction})
@@ -200,15 +273,32 @@ class KisskiAssistantImplementation:
         messages.append({"role": "user", "content": message_content})
         return messages
 
-    async def submit_message_to_assistant(self, message_content: str, thread_id: Optional[str] = None) -> RunResult:
+    async def submit_message_to_assistant(
+        self,
+        message_content: str,
+        thread_id: Optional[str] = None,
+        *,
+        max_tokens: int | None = None,
+        generation_budget: dict[str, Any] | None = None,
+    ) -> RunResult:
+        """Submit one message with optional request-local output controls.
+
+        :param message_content: User message.
+        :param thread_id: Existing local conversation thread.
+        :param max_tokens: Request-local completion cap.
+        :param generation_budget: Predictive budget audit record.
+        :return: Completed provider run.
+        """
         active_thread_id = thread_id or self.thread_id
         if not active_thread_id:
             raise ValueError("No active thread")
+        if max_tokens is not None and max_tokens <= 0:
+            raise ValueError("max_tokens must be positive")
 
         messages = self._make_messages(active_thread_id, message_content)
-        completion_params = get_kisski_chat_completion_params(
-            self.current_model_name
-        )
+        completion_params = get_kisski_chat_completion_params(self.current_model_name)
+        if max_tokens is not None:
+            completion_params["max_tokens"] = max_tokens
         context_adjustments: list[dict[str, int]] = []
 
         @backoff.on_exception(
@@ -255,6 +345,13 @@ class KisskiAssistantImplementation:
 
         response = await _call()
         response_text = response.choices[0].message.content or ""
+        finish_reason = _response_finish_reason(response)
+        completed_generation_budget = _complete_generation_budget(
+            generation_budget,
+            completion_params=completion_params,
+            response=response,
+            context_adjustments=context_adjustments,
+        )
 
         self._log_message(active_thread_id, "user", message_content)
         self._log_message(active_thread_id, "assistant", response_text)
@@ -269,12 +366,21 @@ class KisskiAssistantImplementation:
                     context_adjustments[-1] if context_adjustments else None
                 ),
                 "context_window_adjustments": context_adjustments,
+                "finish_reason": finish_reason,
+                "output_truncated": (
+                    None if finish_reason is None else finish_reason == "length"
+                ),
+                "generation_budget": completed_generation_budget,
             },
         )
         return self.last_run
 
-    async def get_response_messages(self, thread_id: Optional[str] = None) -> list[dict[str, Any]]:
+    async def get_response_messages(
+        self, thread_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
         active_thread_id = thread_id or self.thread_id
+        if active_thread_id is None:
+            return []
         messages = []
         for idx, msg_log in enumerate(self.history.get(active_thread_id, [])):
             messages.append(
@@ -282,19 +388,31 @@ class KisskiAssistantImplementation:
                     "id": f"msg_{active_thread_id}_{idx}",
                     "object": "thread.message",
                     "role": msg_log["role"],
-                    "content": [{"type": "text", "text": {"value": msg_log["content"], "annotations": []}}],
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": {"value": msg_log["content"], "annotations": []},
+                        }
+                    ],
                 }
             )
         return messages
 
-    async def wait_on_run(self, run: RunResult, thread_id: Optional[str] = None) -> RunResult:
+    async def wait_on_run(
+        self, run: RunResult, thread_id: Optional[str] = None
+    ) -> RunResult:
         return run
 
     async def upload_file_to_assistant(self, path_to_file: str) -> dict[str, Any]:
-        raise NotImplementedError("KISSKI file upload is not implemented by this adapter.")
+        raise NotImplementedError(
+            "KISSKI file upload is not implemented by this adapter."
+        )
 
     async def update_assistant_files(
-        self, assistant_id: str, file_ids: list[str], tools: Optional[list[dict[str, Any]]] = None
+        self,
+        assistant_id: str,
+        file_ids: list[str],
+        tools: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         return {
             "id": assistant_id,
@@ -305,9 +423,15 @@ class KisskiAssistantImplementation:
             "object": "kisski_assistant_config",
         }
 
-    async def update_assistant_prompt(self, assistant_id: str, prompt: str) -> dict[str, Any]:
+    async def update_assistant_prompt(
+        self, assistant_id: str, prompt: str
+    ) -> dict[str, Any]:
         if self.local_assistant_id != assistant_id:
-            logger.warning("ID mismatch in update_prompt: %s != %s", assistant_id, self.local_assistant_id)
+            logger.warning(
+                "ID mismatch in update_prompt: %s != %s",
+                assistant_id,
+                self.local_assistant_id,
+            )
         self.system_instruction = prompt
         return {
             "id": self.local_assistant_id,
@@ -316,7 +440,9 @@ class KisskiAssistantImplementation:
             "object": "kisski_assistant_config",
         }
 
-    def extract_message_content(self, messages: list[dict[str, Any]]) -> list[tuple[str, list[Any]]]:
+    def extract_message_content(
+        self, messages: list[dict[str, Any]]
+    ) -> list[tuple[str, list[Any]]]:
         extracted: list[tuple[str, list[Any]]] = []
         for message in messages:
             for block in message.get("content", []):
@@ -326,18 +452,26 @@ class KisskiAssistantImplementation:
                     extracted.append((text, annotations))
         return extracted
 
-    def get_latest_message_content(self, messages: list[dict[str, Any]]) -> Optional[tuple[str, list[Any]]]:
+    def get_latest_message_content(
+        self, messages: list[dict[str, Any]]
+    ) -> Optional[tuple[str, list[Any]]]:
         if not messages:
             return None
         return self.extract_message_content([messages[-1]])[0]
 
-    def save_conversation_to_file(self, thread_id: Optional[str] = None, output_dir: Optional[str] = None) -> None:
+    def save_conversation_to_file(
+        self, thread_id: Optional[str] = None, output_dir: Optional[str] = None
+    ) -> None:
         thread_id = thread_id or self.thread_id
         if thread_id not in self.history:
             return
-        output_dir = output_dir or os.path.join(os.path.dirname(__file__), "conversations", "assistant")
+        output_dir = output_dir or os.path.join(
+            os.path.dirname(__file__), "conversations", "assistant"
+        )
         os.makedirs(output_dir, exist_ok=True)
-        filename = datetime.now(timezone.utc).strftime(f"conversation_kisski_{thread_id}_%Y%m%dT%H%M%SZ.json")
+        filename = datetime.now(timezone.utc).strftime(
+            f"conversation_kisski_{thread_id}_%Y%m%dT%H%M%SZ.json"
+        )
         with open(os.path.join(output_dir, filename), "w", encoding="utf-8") as fh:
             json.dump(self.history[thread_id], fh, ensure_ascii=False, indent=2)
 
