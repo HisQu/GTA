@@ -339,6 +339,7 @@ class KisskiAssistantImplementation:
                     )
 
         response = await _call()
+        provider_message = response.choices[0].message.model_dump(mode="json")
         response_text = response.choices[0].message.content or ""
         finish_reason = _response_finish_reason(response)
         completed_generation_budget = _complete_generation_budget(
@@ -366,6 +367,7 @@ class KisskiAssistantImplementation:
                     None if finish_reason is None else finish_reason == "length"
                 ),
                 "generation_budget": completed_generation_budget,
+                "provider_message": provider_message,
             },
         )
         return self.last_run

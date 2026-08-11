@@ -244,9 +244,16 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         fake_response.id = "chatcmpl-budget"
         fake_response.model = "qwen3.6-27b"
         fake_response.usage = MagicMock(prompt_tokens=244_600)
+        provider_message = {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "Incomplete internal reasoning",
+        }
+        message = MagicMock(content=None)
+        message.model_dump.return_value = provider_message
         fake_response.choices = [
             MagicMock(
-                message=MagicMock(content="Partial ontology"),
+                message=message,
                 finish_reason="length",
             )
         ]
@@ -294,6 +301,7 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         assert run.metadata is not None
         self.assertEqual(run.metadata["finish_reason"], "length")
         self.assertTrue(run.metadata["output_truncated"])
+        self.assertEqual(run.metadata["provider_message"], provider_message)
         completed_budget = run.metadata["generation_budget"]
         self.assertEqual(
             completed_budget["requested_max_output_tokens"],

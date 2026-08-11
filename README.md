@@ -134,7 +134,10 @@ await client.cleanup_client()
 For KISSKI requests, `start_run()` also accepts a request-local `max_tokens`
 value and an optional `generation_budget` mapping. The completed run metadata
 records the final cap after overflow retries, provider prompt usage,
-`finish_reason`, and whether the response ended because of a length limit.
+`finish_reason`, whether the response ended because of a length limit, and the
+complete provider assistant message. The latter preserves provider-specific
+fields such as reasoning content even when the ordinary message content is
+empty.
 
 ### Retry-Konfiguration
 
