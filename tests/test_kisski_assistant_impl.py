@@ -36,9 +36,12 @@ class _FakeKisskiImpl:
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
         self.thread_id = None
+        self.submit_message_to_assistant = AsyncMock(
+            return_value=MagicMock(id="kisski-run", status="completed")
+        )
 
 
-class TestKisskiAssistantFacade(unittest.TestCase):
+class TestKisskiAssistantFacade(unittest.IsolatedAsyncioTestCase):
     def test_assistant_client_selects_kisski_impl(self) -> None:
         with (
             patch.dict(os.environ, {"KISSKI_API_KEY": "test-kisski-key"}, clear=False),
@@ -52,6 +55,34 @@ class TestKisskiAssistantFacade(unittest.TestCase):
         self.assertEqual(client.impl.base_url, "https://chat-ai.academiccloud.de/v1")  # type: ignore[attr-defined]
         self.assertEqual(client.impl.max_retries, 7)  # type: ignore[attr-defined]
         self.assertEqual(client.impl.retry_max_wait, 12.0)  # type: ignore[attr-defined]
+
+    async def test_start_run_forwards_request_local_generation_budget(self) -> None:
+        with (
+            patch.dict(os.environ, {"KISSKI_API_KEY": "test-kisski-key"}, clear=False),
+            patch(
+                "gta.AssistantAPI.assistant_api.KisskiAssistantImplementation",
+                _FakeKisskiImpl,
+            ),
+        ):
+            client = AssistantAPIClient(model_name_for_creation="kisski")
+
+        client.thread_id = "thread-1"
+        budget = {"requested_max_output_tokens": 20_000}
+
+        run_id = await client.start_run(
+            "Build an ontology.",
+            max_tokens=13_566,
+            generation_budget=budget,
+        )
+
+        self.assertEqual(run_id, "kisski-run")
+        client.impl.submit_message_to_assistant.assert_awaited_once_with(  # type: ignore[attr-defined]
+            "Build an ontology.",
+            "thread-1",
+            max_tokens=13_566,
+            generation_budget=budget,
+        )
+
 
 class TestKisskiChatFacade(unittest.TestCase):
     def test_kisski_default_timeout_is_six_minutes(self) -> None:
@@ -205,6 +236,86 @@ class TestKisskiAssistantImplementation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_kwargs["temperature"], 0.1)
         self.assertEqual(call_kwargs["top_p"], 0.8)
         self.assertEqual(call_kwargs["max_tokens"], 2048)
+
+    async def test_submit_message_records_request_budget_and_finish_reason(
+        self,
+    ) -> None:
+        fake_response = MagicMock()
+        fake_response.id = "chatcmpl-budget"
+        fake_response.model = "qwen3.6-27b"
+        fake_response.usage = MagicMock(prompt_tokens=244_600)
+        provider_message = {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "Incomplete internal reasoning",
+        }
+        message = MagicMock(content=None)
+        message.model_dump.return_value = provider_message
+        fake_response.choices = [
+            MagicMock(
+                message=message,
+                finish_reason="length",
+            )
+        ]
+        fake_client = MagicMock()
+        fake_client.chat.completions.create = AsyncMock(return_value=fake_response)
+        fake_client.close = AsyncMock()
+        budget = {
+            "requested_max_output_tokens": 20_000,
+            "predicted_max_output_tokens": 13_566,
+            "effective_max_output_tokens": 13_566,
+            "measured_prompt_tokens": 244_482,
+            "prompt_token_source": "huggingface_chat_template",
+            "provider_prompt_tokens": None,
+            "context_window_tokens": 262_144,
+            "safety_margin_tokens": 4_096,
+            "output_constrained": True,
+            "finish_reason": None,
+            "output_truncated": None,
+            "adjustments": [],
+        }
+
+        with patch(
+            "gta.AssistantAPI.kisski_assistant_impl.AsyncOpenAI",
+            return_value=fake_client,
+        ):
+            impl = KisskiAssistantImplementation(
+                api_key="key",
+                model_name="qwen3.6-27b",
+                base_url="https://example.test/v1",
+            )
+            _, thread_id = await impl.create_assistant(
+                "Test",
+                "Build an ontology.",
+                impl.current_model_name,
+            )
+            run = await impl.submit_message_to_assistant(
+                "Large input",
+                thread_id,
+                max_tokens=13_566,
+                generation_budget=budget,
+            )
+
+        call_kwargs = fake_client.chat.completions.create.call_args.kwargs
+        self.assertEqual(call_kwargs["max_tokens"], 13_566)
+        assert run.metadata is not None
+        self.assertEqual(run.metadata["finish_reason"], "length")
+        self.assertTrue(run.metadata["output_truncated"])
+        self.assertEqual(run.metadata["provider_message"], provider_message)
+        completed_budget = run.metadata["generation_budget"]
+        self.assertEqual(
+            completed_budget["requested_max_output_tokens"],
+            20_000,
+        )
+        self.assertEqual(
+            completed_budget["effective_max_output_tokens"],
+            13_566,
+        )
+        self.assertEqual(
+            completed_budget["provider_prompt_tokens"],
+            244_600,
+        )
+        self.assertTrue(completed_budget["output_truncated"])
 
     async def test_submit_message_raises_structured_timeout_without_retrying(self) -> None:
         fake_client = MagicMock()

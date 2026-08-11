@@ -131,6 +131,14 @@ print(antwort)
 await client.cleanup_client()
 ```
 
+For KISSKI requests, `start_run()` also accepts a request-local `max_tokens`
+value and an optional `generation_budget` mapping. The completed run metadata
+records the final cap after overflow retries, provider prompt usage,
+`finish_reason`, whether the response ended because of a length limit, and the
+complete provider assistant message. The latter preserves provider-specific
+fields such as reasoning content even when the ordinary message content is
+empty.
+
 ### Retry-Konfiguration
 
 Beide Clients (Chat und Assistant) enthalten eine eingebaute, automatische Retry-Logik für transiente API-Fehler (503 Service Unavailable, 429 Rate-Limit / Resource Exhausted, Netzwerkfehler). Diese Logik ist über Konstruktor-Parameter konfigurierbar.

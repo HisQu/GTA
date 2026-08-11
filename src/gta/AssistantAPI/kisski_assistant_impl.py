@@ -105,6 +105,72 @@ def _adjust_context_overflow_params(
     }
 
 
+def _response_finish_reason(response: Any) -> str | None:
+    """Read the OpenAI-compatible finish reason at the provider boundary.
+
+    :param response: Provider response object.
+    :return: String finish reason, if the provider returned one.
+    """
+    # !! Provider SDK response objects are intentionally dynamic here.
+    choices = getattr(response, "choices", None)
+    if not choices:
+        return None
+    finish_reason = getattr(choices[0], "finish_reason", None)
+    return finish_reason if isinstance(finish_reason, str) else None
+
+
+def _provider_prompt_tokens(response: Any) -> int | None:
+    """Read provider prompt usage from mapping or SDK response objects.
+
+    :param response: Provider response object.
+    :return: Provider-reported prompt tokens, if available.
+    """
+    # !! Provider SDK usage objects are intentionally dynamic here.
+    usage = getattr(response, "usage", None)
+    if isinstance(usage, dict):
+        prompt_tokens = usage.get("prompt_tokens")
+    else:
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+    return prompt_tokens if isinstance(prompt_tokens, int) else None
+
+
+def _complete_generation_budget(
+    generation_budget: dict[str, Any] | None,
+    *,
+    completion_params: dict[str, Any],
+    response: Any,
+    context_adjustments: list[dict[str, int]],
+) -> dict[str, Any] | None:
+    """Complete a caller-provided predictive budget with provider metadata.
+
+    :param generation_budget: Predictive request record, if supplied.
+    :param completion_params: Final provider parameters after retries.
+    :param response: Successful provider response.
+    :param context_adjustments: Overflow retry audit records.
+    :return: Completed generation budget, if supplied by the caller.
+    """
+    if generation_budget is None:
+        return None
+    completed = dict(generation_budget)
+    effective = completion_params.get("max_tokens")
+    requested = completed.get("requested_max_output_tokens")
+    finish_reason = _response_finish_reason(response)
+    completed.update(
+        {
+            "effective_max_output_tokens": effective,
+            "provider_prompt_tokens": _provider_prompt_tokens(response),
+            "finish_reason": finish_reason,
+            "output_truncated": (
+                None if finish_reason is None else finish_reason == "length"
+            ),
+            "adjustments": list(context_adjustments),
+        }
+    )
+    if isinstance(effective, int) and isinstance(requested, int):
+        completed["output_constrained"] = effective < requested
+    return completed
+
+
 class KisskiAssistantImplementation:
     """
     Local assistant facade backed by KISSKI's OpenAI-compatible chat API.
@@ -200,15 +266,34 @@ class KisskiAssistantImplementation:
         messages.append({"role": "user", "content": message_content})
         return messages
 
-    async def submit_message_to_assistant(self, message_content: str, thread_id: Optional[str] = None) -> RunResult:
+    async def submit_message_to_assistant(
+        self,
+        message_content: str,
+        thread_id: Optional[str] = None,
+        *,
+        max_tokens: int | None = None,
+        generation_budget: dict[str, Any] | None = None,
+    ) -> RunResult:
+        """Submit one message with optional request-local output controls.
+
+        :param message_content: User message.
+        :param thread_id: Existing local conversation thread.
+        :param max_tokens: Request-local completion cap.
+        :param generation_budget: Predictive budget audit record.
+        :return: Completed provider run.
+        """
         active_thread_id = thread_id or self.thread_id
         if not active_thread_id:
             raise ValueError("No active thread")
+        if max_tokens is not None and max_tokens <= 0:
+            raise ValueError("max_tokens must be positive")
 
         messages = self._make_messages(active_thread_id, message_content)
         completion_params = get_kisski_chat_completion_params(
             self.current_model_name
         )
+        if max_tokens is not None:
+            completion_params["max_tokens"] = max_tokens
         context_adjustments: list[dict[str, int]] = []
 
         @backoff.on_exception(
@@ -254,7 +339,15 @@ class KisskiAssistantImplementation:
                     )
 
         response = await _call()
+        provider_message = response.choices[0].message.model_dump(mode="json")
         response_text = response.choices[0].message.content or ""
+        finish_reason = _response_finish_reason(response)
+        completed_generation_budget = _complete_generation_budget(
+            generation_budget,
+            completion_params=completion_params,
+            response=response,
+            context_adjustments=context_adjustments,
+        )
 
         self._log_message(active_thread_id, "user", message_content)
         self._log_message(active_thread_id, "assistant", response_text)
@@ -269,6 +362,12 @@ class KisskiAssistantImplementation:
                     context_adjustments[-1] if context_adjustments else None
                 ),
                 "context_window_adjustments": context_adjustments,
+                "finish_reason": finish_reason,
+                "output_truncated": (
+                    None if finish_reason is None else finish_reason == "length"
+                ),
+                "generation_budget": completed_generation_budget,
+                "provider_message": provider_message,
             },
         )
         return self.last_run
