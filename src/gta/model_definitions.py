@@ -241,6 +241,10 @@ _KISSKI_MODELS_FULL: dict[str, str] = {
     "qwen3.6-35b-a3b": "qwen3.6-35b-a3b",
 }
 
+_CODEX_MODELS_FULL: dict[str, str] = {
+    "codex-harness": "codex-harness",
+    "harness": "codex-harness",
+}
 # -----------------------------------------------------------------------------
 # SHORT NAMES / ALIASES
 # (Maps easy-to-remember names to the official full IDs above)
@@ -293,8 +297,9 @@ _SHORT_TO_FULL_KISSKI: dict[str, str] = {
 SUPPORTED_OPENAI_MODELS: list[str] = list(_OPENAI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_OPENAI.keys())
 SUPPORTED_GEMINI_MODELS: list[str] = list(_GEMINI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_GEMINI.keys())
 SUPPORTED_KISSKI_MODELS: list[str] = list(_KISSKI_MODELS_FULL.keys()) + list(_SHORT_TO_FULL_KISSKI.keys())
+SUPPORTED_CODEX_MODELS: list[str] = list(_CODEX_MODELS_FULL.keys())
 
-def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", "google", "kisski"]]:
+def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", "google", "kisski", "codex-cli"]]:
     """
     Resolves a model name (short or full) to its full API-specific name and determines the API type.
 
@@ -302,7 +307,7 @@ def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", 
         model_name_or_short (str): The model name (e.g., "gpt5-pro", "gemini-flash").
 
     Returns:
-        tuple[str, Literal["openai", "google"]]: The full model name for the API and the API type.
+        tuple[str, Literal["openai", "google", "kisski", "codex-cli"]]: The full model name for the API and the API type.
 
     Raises:
         ValueError: If the model name is not supported.
@@ -339,9 +344,14 @@ def resolve_model_api(model_name_or_short: str) -> tuple[str, Literal["openai", 
         full_id = _SHORT_TO_FULL_KISSKI[model_name_or_short]
         return _KISSKI_MODELS_FULL[full_id], "kisski"
 
+    # 6. Check Codex model IDs and aliases
+    if model_name_or_short in _CODEX_MODELS_FULL:
+        return _CODEX_MODELS_FULL[model_name_or_short], "codex-cli"
+
     raise ValueError(
         f"Unsupported model name: {model_name_or_short}.\n"
         f"Supported OpenAI models: {', '.join(SUPPORTED_OPENAI_MODELS)}\n"
         f"Supported Gemini models: {', '.join(SUPPORTED_GEMINI_MODELS)}\n"
-        f"Supported KISSKI models: {', '.join(SUPPORTED_KISSKI_MODELS)}"
+        f"Supported KISSKI models: {', '.join(SUPPORTED_KISSKI_MODELS)}\n"
+        f"Supported Codex models: {', '.join(SUPPORTED_CODEX_MODELS)}"
     )

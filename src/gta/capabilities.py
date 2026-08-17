@@ -86,6 +86,7 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
     "qwen3.6-27b": _KISSKI_256K,
     "qwen3.6-35b-a3b": _KISSKI_256K,
+    "codex": (None, None, False),
 }
 
 
@@ -212,9 +213,9 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if provider:
         providers = [provider]
     else:
-        providers = ["openai", "google", "kisski"]
+        providers = ["openai", "google", "kisski", "codex-cli"]
 
-    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
+    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": [], "codex-cli": []}
 
     if "openai" in providers:
         openai_key = os.getenv(OPENAI_API_KEY_ENV)
