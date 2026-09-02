@@ -18,17 +18,20 @@ class CodexChatImplementation:
         model_name: str = "codex",
         max_retries: int = 1,
         retry_max_wait: float = 60.0,
+        prompt: str = "",
     ) -> None:
         self.command = command
         self.model_name = model_name
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
+        self.prompt = prompt
 
     async def send_message(self, text: str) -> str:
         request = {
             "input": text,
             "config": {
                 "model": self.model_name,
+                "requestPrompt": self.prompt,
             },
         }
 

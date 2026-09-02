@@ -112,6 +112,7 @@ class ChatAPIClient:
             self.impl = CodexChatImplementation(
                 command=codex_cmd.split(),
                 model_name=self.model_name,
+                prompt=prompt,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
