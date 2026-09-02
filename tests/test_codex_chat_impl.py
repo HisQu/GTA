@@ -73,7 +73,7 @@ class TestCodexChatImplementation(unittest.IsolatedAsyncioTestCase):
             json.loads(stdin_payload),
             {
                 "input": "Sag Hallo",
-                "config": {"model": "codex"},
+                "config": {"model": "codex", "requestPrompt": ""},
             },
         )
 
