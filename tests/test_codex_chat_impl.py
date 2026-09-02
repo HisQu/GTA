@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
+from dotenv import load_dotenv
 
 project_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(project_root / "src"))
@@ -12,13 +13,30 @@ sys.path.insert(0, str(project_root / "src"))
 from gta.ChatAPI.chat_api import ChatAPIClient  # noqa: E402
 from gta.ChatAPI.codex_chat_impl import CodexChatImplementation  # noqa: E402
 
+load_dotenv()
+
+GTA_CODEX_COMMAND = os.getenv("GTA_CODEX_COMMAND")
+
+# class TestCodexChatFacade(unittest.TestCase):
+#     def test_chat_client_selects_codex_impl(self) -> None:
+#         with patch.dict(os.environ, {"GTA_CODEX_COMMAND": "npx tsx src/adapters/cli.ts"}, clear=False):
+#             client = ChatAPIClient(model="codex", max_retries=4, retry_max_wait=11.0)
+
+#         self.assertEqual(client.api_type, "codex")
+#         self.assertEqual(client.model_name, "codex-harness")
+#         self.assertIsInstance(client.impl, CodexChatImplementation)
+#         self.assertEqual(client.impl.model_name, "codex-harness")
+#         self.assertEqual(client.impl.max_retries, 4)
+#         self.assertEqual(client.impl.retry_max_wait, 11.0)
+#         self.assertEqual(client.impl.command, ["npx", "tsx", "src/adapters/cli.ts"])
 
 class TestCodexChatFacade(unittest.TestCase):
     def test_chat_client_selects_codex_impl(self) -> None:
-        with patch.dict(os.environ, {"GTA_CODEX_COMMAND": "npx tsx src/adapters/cli.ts"}, clear=False):
-            client = ChatAPIClient(model="codex", max_retries=4, retry_max_wait=11.0)
+        
+        with patch.dict(os.environ, {"GTA_CODEX_COMMAND": GTA_CODEX_COMMAND}, clear=False):
+            client = ChatAPIClient(model="codex-harness", max_retries=4, retry_max_wait=11.0)
 
-        self.assertEqual(client.api_type, "codex")
+        self.assertEqual(client.api_type, "codex-cli")
         self.assertEqual(client.model_name, "codex-harness")
         self.assertIsInstance(client.impl, CodexChatImplementation)
         self.assertEqual(client.impl.model_name, "codex-harness")

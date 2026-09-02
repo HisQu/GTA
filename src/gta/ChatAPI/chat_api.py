@@ -104,7 +104,7 @@ class ChatAPIClient:
                 completion_params=get_kisski_chat_completion_params(self.model_name),
                 provider_name="KISSKI",
             )
-        elif self.api_type == "codex":
+        elif self.api_type == "codex-cli":
             codex_cmd = os.getenv("GTA_CODEX_COMMAND")
             if not codex_cmd:
                 raise EnvironmentError("GTA_CODEX_COMMAND not set")
@@ -204,7 +204,7 @@ class ChatAPIClient:
 # Demo
 # ---------------------------------------------------------------------------
 async def _demo() -> None:
-    async with ChatAPIClient("gpt-4o", prompt="You are concise.") as client:
+    async with ChatAPIClient("codex-harness", prompt="You are concise.") as client:
         print(await client.send_message("Who invented Python?"))
         client.pretty_print_conversation()
         client.save_conversation_to_file()

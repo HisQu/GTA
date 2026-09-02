@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from typing import Any, Optional
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +32,14 @@ class CodexChatImplementation:
             },
         }
 
+        TARGET_REPO_DIR = Path(__file__).resolve().parents[4]/"Codex-Harness"
+
         process = await asyncio.create_subprocess_exec(
             *self.command,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=str(TARGET_REPO_DIR),
         )
 
         stdout, stderr = await process.communicate(
@@ -43,7 +47,7 @@ class CodexChatImplementation:
         )
 
         if process.returncode != 0:
-            raise RuntimeError(
+            raise RuntimeError( 
                 f"Codex process failed with exit code {process.returncode}: "
                 f"{stderr.decode('utf-8', errors='replace')}"
             )

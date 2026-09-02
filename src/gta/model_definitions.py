@@ -1,5 +1,8 @@
 import os
 from typing import Literal
+from dotenv import load_dotenv
+
+load_dotenv()
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
