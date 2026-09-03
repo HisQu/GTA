@@ -37,9 +37,6 @@ class CodexAssistantImplementation:
         self.max_retries = max_retries
         self.retry_max_wait = retry_max_wait
 
-    async def initialize(self) -> None:
-        logger.info("Initialized Codex assistant %s", self.local_assistant_id)
-
     async def create_assistant(self, name: str, instructions: str, model: str) -> tuple[dict[str, Any], str]:
         self.system_instruction = instructions
         self.current_model_name = model
@@ -51,20 +48,24 @@ class CodexAssistantImplementation:
         thread_id = str(uuid.uuid4())
         self.history[thread_id] = []
         self.thread_id = thread_id
+        logger.debug("Created new Codex-cli thread %s", thread_id)
         return thread_id
 
     async def delete_thread(self, thread_id: str) -> bool:
-        existed = thread_id in self.history
-        self.history.pop(thread_id, None)
-        if self.thread_id == thread_id:
-            self.thread_id = None
-        return existed
+        if thread_id in self.history:
+            del self.history[thread_id]
+            return True
+        return False
 
-    def _log_message(self, thread_id: str, role: str, content: str) -> None:
-        self.history.setdefault(thread_id, []).append({
-            "role": role, "content": content, "annotations": [],
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
+    def _log_message(self, thread_id: str, role: str, content: str, annotations: list | None = None) -> None:
+        self.history.setdefault(thread_id, []).append(
+            {
+                "role": role,
+                "content": content,
+                "annotations": annotations or [],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+        )
 
     async def _send(self, text: str) -> str:
         if not self.command:
@@ -105,9 +106,17 @@ class CodexAssistantImplementation:
 
     async def get_response_messages(self, thread_id: Optional[str] = None) -> list[dict[str, Any]]:
         active_thread_id = thread_id or self.thread_id
-        return [{"id": f"msg_{active_thread_id}_{idx}", "object": "thread.message", "role": message["role"],
-                 "content": [{"type": "text", "text": {"value": message["content"], "annotations": []}}]}
-                for idx, message in enumerate(self.history.get(active_thread_id, []))]
+        messages = []
+        for idx, msg_log in enumerate(self.history.get(active_thread_id, [])):
+            messages.append(
+                {
+                    "id": f"msg_{active_thread_id}_{idx}",
+                    "object": "thread.message",
+                    "role": msg_log["role"],
+                    "content": [{"type": "text", "text": {"value": msg_log["content"], "annotations": []}}],
+                }
+            )
+        return messages
 
     def get_latest_message_content(self, messages: list[dict[str, Any]]) -> Optional[tuple[str, list[Any]]]:
         if not messages:
