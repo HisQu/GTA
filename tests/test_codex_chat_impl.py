@@ -18,19 +18,6 @@ load_dotenv()
 
 GTA_CODEX_COMMAND = os.getenv("GTA_CODEX_COMMAND")
 
-# class TestCodexChatFacade(unittest.TestCase):
-#     def test_chat_client_selects_codex_impl(self) -> None:
-#         with patch.dict(os.environ, {"GTA_CODEX_COMMAND": "npx tsx src/adapters/cli.ts"}, clear=False):
-#             client = ChatAPIClient(model="codex", max_retries=4, retry_max_wait=11.0)
-
-#         self.assertEqual(client.api_type, "codex")
-#         self.assertEqual(client.model_name, "codex-harness")
-#         self.assertIsInstance(client.impl, CodexChatImplementation)
-#         self.assertEqual(client.impl.model_name, "codex-harness")
-#         self.assertEqual(client.impl.max_retries, 4)
-#         self.assertEqual(client.impl.retry_max_wait, 11.0)
-#         self.assertEqual(client.impl.command, ["npx", "tsx", "src/adapters/cli.ts"])
-
 class TestCodexChatFacade(unittest.TestCase):
     def test_chat_client_selects_codex_impl(self) -> None:
         
@@ -74,7 +61,7 @@ class TestCodexChatImplementation(unittest.IsolatedAsyncioTestCase):
             json.loads(stdin_payload),
             {
                 "input": "Sag Hallo",
-                "config": {"model": "codex", "requestPrompt": ""},
+                "config": {"model": "codex-harness", "requestPrompt": ""},
             },
         )
 

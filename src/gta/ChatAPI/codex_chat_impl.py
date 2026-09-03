@@ -7,6 +7,7 @@ import os
 from typing import Any, Optional
 from pathlib import Path
 from google.genai import types
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ class CodexChatImplementation:
         self,
         *,
         command: list[str],
-        model_name: str = "codex",
+        model_name: str = "codex-harness",
         max_retries: int = 1,
         retry_max_wait: float = 60.0,
         prompt: str = "",
