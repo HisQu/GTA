@@ -260,6 +260,6 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if "codex-cli" in providers:
         codex_cmd = os.getenv("GTA_CODEX_COMMAND")
         if codex_cmd:
-            result["codex-cli"] = ["codex-cli"]
+            result["codex-cli"] = ["codex-harness"]
 
     return result
