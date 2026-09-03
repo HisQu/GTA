@@ -257,5 +257,9 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 result["kisski"] = sorted({m.id for m in models.data})
             finally:
                 await client.close()
+    if "codex-cli" in providers:
+        codex_cmd = os.getenv("GTA_CODEX_COMMAND")
+        if codex_cmd:
+            result["codex-cli"] = ["codex-cli"]
 
     return result
