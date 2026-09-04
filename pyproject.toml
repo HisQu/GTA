@@ -19,6 +19,7 @@ dependencies = [
     "backoff>=2.2.1",
     "python-dotenv>=1.0.1",
     "google-genai>=1.0.0",
+    "Codex-Harness @ git+https://github.com/HisQu/Codex-Harness.git@cb6dd39f93564ddb9545b0074b348c8897d29189",
 ]
 
 [project.optional-dependencies]

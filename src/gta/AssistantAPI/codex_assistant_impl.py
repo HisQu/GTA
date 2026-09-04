@@ -6,7 +6,6 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Optional
 
 from gta.AssistantAPI.run_result import RunResult
@@ -70,11 +69,12 @@ class CodexAssistantImplementation:
     async def _send(self, text: str) -> str:
         if not self.command:
             raise EnvironmentError("GTA_CODEX_COMMAND is empty")
-        harness_dir = Path(__file__).resolve().parents[4] / "Codex-Harness"
         request = {"input": text, "config": {"model": "codex", "requestPrompt": self.system_instruction or ""}}
         process = await asyncio.create_subprocess_exec(
-            *self.command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, cwd=str(harness_dir),
+            *self.command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         stdout, stderr = await process.communicate((json.dumps(request) + "\n").encode("utf-8"))
         if process.returncode != 0:

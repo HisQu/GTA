@@ -3,13 +3,9 @@ import json
 import os
 import sys
 import unittest
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from dotenv import load_dotenv
 from datetime import datetime, timezone
-
-project_root = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(project_root / "src"))
 
 from gta.ChatAPI.chat_api import ChatAPIClient  # noqa: E402
 from gta.ChatAPI.codex_chat_impl import CodexChatImplementation  # noqa: E402
@@ -30,7 +26,7 @@ class TestCodexChatFacade(unittest.TestCase):
         self.assertEqual(client.impl.model_name, "codex-harness")
         self.assertEqual(client.impl.max_retries, 4)
         self.assertEqual(client.impl.retry_max_wait, 11.0)
-        self.assertEqual(client.impl.command, ["npx", "tsx", "src/adapters/cli.ts"])
+        self.assertEqual(client.impl.command, ["codex-cli"])
 
 
 class TestCodexChatImplementation(unittest.IsolatedAsyncioTestCase):
