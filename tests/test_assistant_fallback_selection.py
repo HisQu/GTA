@@ -41,15 +41,15 @@ class _CaptureGeminiImpl:
 
 
 class TestAssistantFallbackSelection(unittest.TestCase):
-    def test_pro_model_uses_rolling_latest_flash_fallback(self) -> None:
+    def test_raw_pro_model_has_no_implicit_fallback(self) -> None:
         with (
             patch.dict(os.environ, {"GOOGLE_API_KEY": "test-google-key"}, clear=False),
             patch("gta.AssistantAPI.assistant_api.GeminiAssistantImplementation", _CaptureGeminiImpl),
         ):
-            client = AssistantAPIClient(model_name_for_creation="gemini-2.5-pro")
+            client = AssistantAPIClient(model_name_for_creation="gemini-2.5-pro", provider="google")
 
-        self.assertEqual(client.impl.pro_model_name, "models/gemini-2.5-pro")  # type: ignore[attr-defined]
-        self.assertEqual(client.impl.flash_model_name, "models/gemini-flash-latest")  # type: ignore[attr-defined]
+        self.assertIsNone(client.impl.pro_model_name)  # type: ignore[attr-defined]
+        self.assertIsNone(client.impl.flash_model_name)  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

@@ -90,18 +90,18 @@ OPENAI_CHAT_MODELS = [
     "gpt-5-mini",    # New Workhorse
     "gpt-5-nano"     # New Efficiency
 ]
-GEMINI_CHAT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"] # Keeps cost low, add pro if needed
-KISSKI_CHAT_MODELS = ["kisski"]
+GEMINI_CHAT_MODELS = ["gemini-2.5-flash", "gemini-3-flash-preview"] # Keeps cost low, add pro if needed
+KISSKI_CHAT_MODELS = ["qwen3.6-35b-a3b"]
 
 OPENAI_ASSISTANT_MODELS = [
     "gpt-4o",        # Baseline
     "gpt-5.2",       # Flagship test
-    "gpt5-mini",    # Speed test
+    "gpt-5-mini",    # Speed test
     "o3-mini",        # Reasoning test
     "gpt-5-nano"     # New Efficiency
 ]
-GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3.0-flash"]
-KISSKI_ASSISTANT_MODELS = ["kisski"]
+GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3-flash-preview"]
+KISSKI_ASSISTANT_MODELS = ["qwen3.6-35b-a3b"]
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ KISSKI_ASSISTANT_MODELS = ["kisski"]
 # ---------------------------------------------------------------------------
 class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
     # Helper method directly in the class
-    async def _expect_capital_of_france(self, model_name: str) -> None:
+    async def _expect_capital_of_france(self, model_name: str, provider: str) -> None:
         """
         Validates the public signature: client.send_message(str) -> str
         Also enforces deterministic resource cleanup.
@@ -120,7 +120,7 @@ class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
         test_logger.debug(f"Sending prompt to {model_name}: '{prompt}'")
 
         try:
-            async with ChatAPIClient(model=model_name) as client:
+            async with ChatAPIClient(model=model_name, provider=provider) as client:
                 response = await client.send_message(prompt)
 
             test_logger.info(f"Received response from {model_name}: '{response}'")
@@ -137,9 +137,9 @@ class TestChatAPIClient(unittest.IsolatedAsyncioTestCase):
             self.fail(f"Test for model {model_name} failed with exception: {e}")
 
 # Factory for creating test methods for ChatAPIClient basic tests
-def _create_chat_api_basic_test(model_name: str):
+def _create_chat_api_basic_test(model_name: str, provider: str):
     async def test_case(self):
-        await self._expect_capital_of_france(model_name)
+        await self._expect_capital_of_france(model_name, provider)
     return test_case
 
 # Dynamically add test methods to TestChatAPIClient
@@ -149,7 +149,7 @@ if OPENAI_CHAT_MODELS:
         _models_to_test_chat_api.append({"provider": "openai", "id": model_id})
 if GEMINI_CHAT_MODELS:
     for model_id in GEMINI_CHAT_MODELS:
-        _models_to_test_chat_api.append({"provider": "gemini", "id": model_id})
+        _models_to_test_chat_api.append({"provider": "google", "id": model_id})
 if KISSKI_CHAT_MODELS:
     for model_id in KISSKI_CHAT_MODELS:
         _models_to_test_chat_api.append({"provider": "kisski", "id": model_id})
@@ -163,7 +163,7 @@ else:
         # Sanitize model_id for a valid method name
         sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
         test_method_name = f'test_{provider}_basic_{sanitized_model_id}'
-        generated_function = _create_chat_api_basic_test(model_id)
+        generated_function = _create_chat_api_basic_test(model_id, provider)
         setattr(TestChatAPIClient, test_method_name, generated_function)
         test_logger.info(f"Dynamically created ChatAPI test: {test_method_name}")
 
@@ -218,7 +218,7 @@ def _create_assistant_lifecycle_test(model_name_for_creation: str, provider_type
     async def test_case(self: TestAssistantAPIClient):
         test_logger.info(f"Starting Assistant Lifecycle Test for {provider_type} model: {model_name_for_creation}")
 
-        client = AssistantAPIClientFacade(model_name_for_creation=model_name_for_creation)
+        client = AssistantAPIClientFacade(model_name_for_creation=model_name_for_creation, provider=provider_type)
 
         # Define secrets and prompts
         secret_value = f"secret_{model_name_for_creation.replace('-', '_')[:10]}"
@@ -278,7 +278,7 @@ if OPENAI_ASSISTANT_MODELS:
         _models_to_test_assistant_api.append({"provider": "openai", "id": model_id})
 if GEMINI_ASSISTANT_MODELS:
     for model_id in GEMINI_ASSISTANT_MODELS:
-        _models_to_test_assistant_api.append({"provider": "gemini", "id": model_id})
+        _models_to_test_assistant_api.append({"provider": "google", "id": model_id})
 if KISSKI_ASSISTANT_MODELS:
     for model_id in KISSKI_ASSISTANT_MODELS:
         _models_to_test_assistant_api.append({"provider": "kisski", "id": model_id})

@@ -460,7 +460,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
         from gta.model_definitions import OPENAI_API_KEY_ENV
 
         with patch.dict("os.environ", {OPENAI_API_KEY_ENV: "test-openai-key"}):
-            client = ChatAPIClient(model="gpt-4o", max_retries=7, retry_max_wait=30.0)
+            client = ChatAPIClient(model="gpt-4o", provider="openai", max_retries=7, retry_max_wait=30.0)
 
         self.assertIsInstance(client.impl, OpenAIChatImplementation)
         self.assertEqual(client.impl.max_retries, 7)
@@ -473,7 +473,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
 
         with patch("gta.ChatAPI.gemini_chat_impl.genai.Client"), \
              patch.dict("os.environ", {GOOGLE_API_KEY_ENV: "test-google-key"}):
-            client = ChatAPIClient(model="gemini-2.5-flash", max_retries=8, retry_max_wait=45.0)
+            client = ChatAPIClient(model="gemini-2.5-flash", provider="google", max_retries=8, retry_max_wait=45.0)
 
         self.assertIsInstance(client.impl, GeminiChatImplementation)
         self.assertEqual(client.impl.max_retries, 8)
@@ -486,7 +486,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
 
         with patch.dict("os.environ", {OPENAI_API_KEY_ENV: "test-openai-key"}):
             client = AssistantAPIClient(
-                model_name_for_creation="gpt-4o",
+                model_name_for_creation="gpt-4o", provider="openai",
                 max_retries=4,
                 retry_max_wait=20.0,
             )
@@ -503,7 +503,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
         with patch("gta.AssistantAPI.gemini_assistant_impl.genai.Client"), \
              patch.dict("os.environ", {GOOGLE_API_KEY_ENV: "test-google-key"}):
             client = AssistantAPIClient(
-                model_name_for_creation="gemini-2.5-flash",
+                model_name_for_creation="gemini-2.5-flash", provider="google",
                 max_retries=5,
                 retry_max_wait=25.0,
             )
@@ -518,7 +518,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
         from gta.model_definitions import OPENAI_API_KEY_ENV
 
         with patch.dict("os.environ", {OPENAI_API_KEY_ENV: "test-key"}):
-            client = ChatAPIClient(model="gpt-4o")
+            client = ChatAPIClient(model="gpt-4o", provider="openai")
 
         self.assertEqual(client.impl.max_retries, 5)
 
@@ -528,7 +528,7 @@ class TestRetryConfigPassThrough(unittest.TestCase):
         from gta.model_definitions import OPENAI_API_KEY_ENV
 
         with patch.dict("os.environ", {OPENAI_API_KEY_ENV: "test-key"}):
-            client = AssistantAPIClient(model_name_for_creation="gpt-4o")
+            client = AssistantAPIClient(model_name_for_creation="gpt-4o", provider="openai")
 
         self.assertEqual(client.impl.max_retries, 3)
 

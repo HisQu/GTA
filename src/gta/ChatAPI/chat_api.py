@@ -7,6 +7,7 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 
 from gta.model_definitions import (
+    Provider,
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Client
 # ---------------------------------------------------------------------------
 class ChatAPIClient:
-    """High-level chat wrapper choosing OpenAI or Gemini behind the scenes.
+    """High-level chat wrapper for an explicitly selected provider and model.
 
     IMPORTANT:
     This client owns network resources (HTTP connections) via the underlying SDK clients.
@@ -42,12 +43,17 @@ class ChatAPIClient:
         model: str,
         prompt: str = "",
         *,
+        provider: Provider,
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
     ) -> None:
         """
         Parameters
         ----------
+        model:
+            Raw model ID returned by the provider, without alias resolution.
+        provider:
+            Provider serving the model: "openai", "google", or "kisski".
         max_retries:
             Maximum total number of attempts (initial attempt + retries) for
             transient API errors (503, 429, connection errors).
@@ -57,7 +63,7 @@ class ChatAPIClient:
         """
         load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
-        self.model_name, self.api_type = resolve_model_api(model)
+        self.model_name, self.api_type = resolve_model_api(model, provider)
         self.prompt = prompt
 
         self._closed = False
@@ -192,7 +198,7 @@ class ChatAPIClient:
 # Demo
 # ---------------------------------------------------------------------------
 async def _demo() -> None:
-    async with ChatAPIClient("gpt-4o", prompt="You are concise.") as client:
+    async with ChatAPIClient("gpt-4o", provider="openai", prompt="You are concise.") as client:
         print(await client.send_message("Who invented Python?"))
         client.pretty_print_conversation()
         client.save_conversation_to_file()

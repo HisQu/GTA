@@ -82,8 +82,8 @@ class TestAssistantRunResultContract(unittest.IsolatedAsyncioTestCase):
             patch("gta.AssistantAPI.assistant_api.GeminiAssistantImplementation", _FakeGeminiImpl),
         ):
             clients = [
-                AssistantAPIClient(model_name_for_creation="gpt-4o"),
-                AssistantAPIClient(model_name_for_creation="gemini-2.5-flash"),
+                AssistantAPIClient(model_name_for_creation="gpt-4o", provider="openai"),
+                AssistantAPIClient(model_name_for_creation="gemini-2.5-flash", provider="google"),
             ]
 
             for client in clients:

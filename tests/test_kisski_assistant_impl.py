@@ -44,7 +44,7 @@ class TestKisskiAssistantFacade(unittest.TestCase):
             patch.dict(os.environ, {"KISSKI_API_KEY": "test-kisski-key"}, clear=False),
             patch("gta.AssistantAPI.assistant_api.KisskiAssistantImplementation", _FakeKisskiImpl),
         ):
-            client = AssistantAPIClient(model_name_for_creation="kisski", max_retries=7, retry_max_wait=12.0)
+            client = AssistantAPIClient(model_name_for_creation="qwen3.6-35b-a3b", provider="kisski", max_retries=7, retry_max_wait=12.0)
 
         self.assertEqual(client.api_type, "kisski")
         self.assertEqual(client.resolved_model_name, "qwen3.6-35b-a3b")
@@ -62,7 +62,7 @@ class TestKisskiChatFacade(unittest.TestCase):
         with patch.dict(os.environ, {"KISSKI_API_KEY": "test-kisski-key"}, clear=False), patch(
             "gta.ChatAPI.openai_chat_impl.AsyncOpenAI"
         ) as openai_ctor:
-            client = ChatAPIClient(model="kisski", max_retries=4, retry_max_wait=11.0)
+            client = ChatAPIClient(model="qwen3.6-35b-a3b", provider="kisski", max_retries=4, retry_max_wait=11.0)
 
         self.assertEqual(client.api_type, "kisski")
         self.assertEqual(client.model_name, "qwen3.6-35b-a3b")
@@ -90,7 +90,7 @@ class TestKisskiChatFacade(unittest.TestCase):
             "gta.ChatAPI.openai_chat_impl.AsyncOpenAI",
             return_value=fake_client,
         ):
-            client = ChatAPIClient(model="kisski")
+            client = ChatAPIClient(model="qwen3.6-35b-a3b", provider="kisski")
             asyncio.run(client.impl.send_message("ping"))
 
         call_kwargs = fake_client.chat.completions.create.call_args.kwargs
@@ -128,7 +128,7 @@ class TestKisskiChatFacade(unittest.TestCase):
             "gta.ChatAPI.openai_chat_impl.AsyncOpenAI",
             return_value=fake_client,
         ):
-            client = ChatAPIClient(model="kisski")
+            client = ChatAPIClient(model="qwen3.6-35b-a3b", provider="kisski")
             with self.assertRaises(ProviderRequestTimeoutError) as exc:
                 asyncio.run(client.impl.send_message("ping"))
 

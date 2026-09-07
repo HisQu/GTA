@@ -12,31 +12,14 @@ from gta.capabilities import get_model_capabilities, list_available_models  # no
 from gta.model_definitions import resolve_model_api  # noqa: E402
 
 
-class TestModelDefinitionAliases(unittest.TestCase):
-    def test_gpt5_latest_points_to_newest_configured_model(self) -> None:
-        resolved_name, provider = resolve_model_api("gpt5-latest")
-        self.assertEqual(provider, "openai")
-        self.assertEqual(resolved_name, "gpt-5.4")
+class TestRawModelResolution(unittest.TestCase):
+    def test_unknown_raw_model_is_preserved_for_each_provider(self):
+        for provider in ("openai", "google", "kisski"):
+            self.assertEqual(resolve_model_api("new-model/id", provider), ("new-model/id", provider))
 
-    def test_new_gemini_alias_is_resolved(self) -> None:
-        resolved_name, provider = resolve_model_api("gemini-3.1-flash-light")
-        self.assertEqual(provider, "google")
-        self.assertEqual(resolved_name, "models/gemini-3.1-flash-lite-preview")
-
-    def test_kisski_alias_is_resolved(self) -> None:
-        resolved_name, provider = resolve_model_api("kisski")
-        self.assertEqual(provider, "kisski")
-        self.assertEqual(resolved_name, "qwen3.6-35b-a3b")
-
-    def test_current_kisski_model_is_resolved(self) -> None:
-        resolved_name, provider = resolve_model_api("deepseek-v4-flash")
-        self.assertEqual(provider, "kisski")
-        self.assertEqual(resolved_name, "deepseek-v4-flash")
-
-    def test_gpt_oss_alias_resolves_to_live_kisski_id(self) -> None:
-        resolved_name, provider = resolve_model_api("gpt-oss-120b")
-        self.assertEqual(provider, "kisski")
-        self.assertEqual(resolved_name, "openai-gpt-oss-120b")
+    def test_invalid_provider_is_rejected(self):
+        with self.assertRaises(ValueError):
+            resolve_model_api("new-model", "invalid")
 
 
 class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
@@ -44,7 +27,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         env = dict(os.environ)
         env.pop("GOOGLE_API_KEY", None)
         with patch.dict(os.environ, env, clear=True):
-            caps = await get_model_capabilities("gemini-2.5-pro", prefer_live=True)
+            caps = await get_model_capabilities("models/gemini-2.5-pro", provider="google", prefer_live=True)
         self.assertEqual(caps.model_name, "models/gemini-2.5-pro")
         self.assertEqual(caps.context_window_tokens, 1_048_576)
         self.assertEqual(caps.max_output_tokens, 65_536)
@@ -92,7 +75,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         env = dict(os.environ)
         env.pop("KISSKI_API_KEY", None)
         with patch.dict(os.environ, env, clear=True):
-            caps = await get_model_capabilities("kisski", prefer_live=True)
+            caps = await get_model_capabilities("qwen3.6-35b-a3b", provider="kisski", prefer_live=True)
 
         self.assertEqual(caps.model_name, "qwen3.6-35b-a3b")
         self.assertEqual(caps.provider, "kisski")
@@ -101,7 +84,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.source, "static")
 
     async def test_kisski_static_capabilities_are_gta_owned(self) -> None:
-        caps = await get_model_capabilities("qwen3-coder-next", prefer_live=False)
+        caps = await get_model_capabilities("qwen3-coder-next", provider="kisski", prefer_live=False)
 
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)
@@ -109,7 +92,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.source, "static")
 
     async def test_kisski_registered_models_have_gta_static_capability_fallback(self) -> None:
-        caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=False)
+        caps = await get_model_capabilities("qwen3.5-397b-a17b", provider="kisski", prefer_live=False)
 
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)
@@ -119,7 +102,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
 
     async def test_kisski_static_capabilities_are_model_specific(self) -> None:
         expected = {
-            "gpt-oss-120b": (128_000, 65_536),
+            "openai-gpt-oss-120b": (128_000, 65_536),
             "glm-4.7": (200_000, 128_000),
             "medgemma-27b-it": (128_000, 8_192),
             "mistral-medium-3.5-128b": (262_144, 65_536),
@@ -127,7 +110,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         }
         for model_name, (context_window, max_output) in expected.items():
             with self.subTest(model_name=model_name):
-                caps = await get_model_capabilities(model_name, prefer_live=False)
+                caps = await get_model_capabilities(model_name, provider="kisski", prefer_live=False)
                 self.assertEqual(caps.provider, "kisski")
                 self.assertEqual(caps.context_window_tokens, context_window)
                 self.assertEqual(caps.max_output_tokens, max_output)
@@ -144,7 +127,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
             "gta.capabilities.AsyncOpenAI", return_value=fake_kisski_client
         ):
-            caps = await get_model_capabilities("qwen3.5-397b-a17b", prefer_live=True)
+            caps = await get_model_capabilities("qwen3.5-397b-a17b", provider="kisski", prefer_live=True)
 
         self.assertEqual(caps.provider, "kisski")
         self.assertEqual(caps.context_window_tokens, 262_144)

@@ -81,15 +81,15 @@ Nach der Installation können Sie die Clients direkt aus dem `gta` Paket importi
 from gta.ChatAPI.chat_api import ChatAPIClient
 
 # OpenAI (z.B. GPT-5 Mini)
-client = ChatAPIClient(model="gpt5-mini", prompt="Sei präzise.")
+client = ChatAPIClient(model="gpt-5-mini", provider="openai", prompt="Sei präzise.")
 response = await client.send_message("Erkläre Quantenphysik in einem Satz.")
 
 # Gemini (z.B. Gemini 3 Flash)
-g_client = ChatAPIClient(model="gemini-flash")
+g_client = ChatAPIClient(model="models/gemini-flash-latest", provider="google")
 response = await g_client.send_message("Hallo Gemini!")
 
 # KISSKI (OpenAI-kompatibel)
-k_client = ChatAPIClient(model="kisski")
+k_client = ChatAPIClient(model="qwen3.6-35b-a3b", provider="kisski")
 response = await k_client.send_message("Hallo KISSKI!")
 ```
 
@@ -99,8 +99,8 @@ Der Assistant Client verwaltet Threads und Systemanweisungen.
 ```python
 from gta.AssistantAPI.assistant_api import AssistantAPIClient
 
-# Initialisierung (Modellnamen werden automatisch aufgelöst)
-client = AssistantAPIClient(model_name_for_creation="gpt5-pro")
+# Initialisierung mit explizitem Anbieter und roher Modell-ID
+client = AssistantAPIClient(model_name_for_creation="gpt-5.4-pro", provider="openai")
 
 # Assistent konfigurieren (Lokal verwalteter State)
 await client.init_assistant(
@@ -149,14 +149,14 @@ from gta.ChatAPI.chat_api import ChatAPIClient
 
 # Aggressivere Retry-Konfiguration für instabile Netzwerkumgebungen
 client = ChatAPIClient(
-    model="gemini-flash",
+    model="models/gemini-flash-latest", provider="google",
     max_retries=8,       # Bis zu 8 Versuche insgesamt
     retry_max_wait=120.0 # Maximal 2 Minuten zwischen Versuchen
 )
 
 # Schnell aufgeben (z.B. für interaktive Anwendungen)
 client_fast = ChatAPIClient(
-    model="gpt4o",
+    model="gpt4o", provider="openai",
     max_retries=2,       # Nur 1 Wiederholung
     retry_max_wait=5.0   # Maximal 5 Sekunden warten
 )
@@ -167,7 +167,7 @@ from gta.AssistantAPI.assistant_api import AssistantAPIClient
 
 # Robuste Konfiguration für lang laufende Batch-Prozesse
 client = AssistantAPIClient(
-    model_name_for_creation="gemini-pro",
+    model_name_for_creation="models/gemini-pro-latest", provider="google",
     max_retries=5,
     retry_max_wait=90.0
 )
@@ -279,3 +279,26 @@ Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hi
 | `kisski-qwen` | `qwen3.6-35b-a3b` | Qwen Default. |
 | `kisski-coder` | `qwen3-coder-next` | Coding-orientiertes Qwen Modell. |
 | `kisski-llama` | `meta-llama-3.1-8b-instruct` | Llama 3.1 8B Instruct. |
+
+### Dynamische Modellauswahl
+
+`provider` ist bei beiden Clients erforderlich (`openai`, `google`, `kisski`).
+Modell-IDs werden unver?ndert weitergegeben; fr?here Kurzformen entfallen.
+Die Schl?ssel werden weiterhin aus den Umgebungsvariablen geladen.
+
+```python
+from gta import ChatAPIClient, list_available_models
+from dotenv import load_dotenv
+
+load_dotenv()
+available = await list_available_models(provider="kisski")
+# available["kisski"] als Dropdown anzeigen; die gew?hlte ID ?bernehmen.
+selected_model = available["kisski"][0]  # Beispiel: erstes Modell, sofern vorhanden
+async with ChatAPIClient(model=selected_model, provider="kisski") as client:
+    print(await client.send_message("Hallo!"))
+```
+
+`get_model_capabilities(model, provider="kisski")` ben?tigt ebenfalls den Anbieter.
+`list_registered_model_capabilities()` fragt jetzt die verf?gbaren Modelle live ab;
+`prefer_live=False` betrifft nur deren Metadaten. Unbekannte Limits bleiben `None`.
+Die Assistant-Fassade w?hlt keinen automatischen Gemini-Fallback mehr.

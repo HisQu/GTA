@@ -12,6 +12,7 @@ import logging
 from typing import Any, Optional, Union
 
 from gta.model_definitions import (
+    Provider,
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
@@ -54,12 +55,15 @@ class AssistantAPIClient:
         model_name_for_creation: str,
         assistant_id: Optional[str] = None,
         *,
+        provider: Provider,
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ):
         """
         Parameters
         ----------
+        provider:
+            Provider serving the raw model ID: openai, google, or kisski.
         max_retries:
             Maximum total number of attempts (initial attempt + retries) for
             transient API errors (503, 429, connection errors).
@@ -68,7 +72,7 @@ class AssistantAPIClient:
             Maximum seconds to wait between consecutive retry attempts.
         """
         self.initial_model_name = model_name_for_creation
-        self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation)
+        self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation, provider)
         logger.info(f"AssistantAPIClient initialising for {self.api_type} with model '{self.resolved_model_name}' (user specified: '{model_name_for_creation}')")
 
         self.assistant_id: Optional[str] = assistant_id
@@ -94,39 +98,10 @@ class AssistantAPIClient:
             if not api_key:
                 raise EnvironmentError(f"Environment variable {GOOGLE_API_KEY_ENV} not set for Google Gemini.")
             
-            pro_model_name, flash_model_name = None, None
-            # Determine Pro/Flash variants for fallback
-            if "pro" in self.resolved_model_name.lower():
-                pro_model_name = self.resolved_model_name
-                try: # Heuristic to find corresponding flash model
-                    # Always target provider-rolling latest Flash for Pro fallback.
-                    # This keeps fallback aligned to the newest Flash generation.
-                    flash_model_name, _ = resolve_model_api("gemini-flash")
-                except ValueError:
-                    logger.warning(
-                        "Could not resolve rolling Flash fallback for Pro '%s'. "
-                        "Falling back to same-family name conversion.",
-                        model_name_for_creation,
-                    )
-                    try:
-                        flash_short_name = model_name_for_creation.lower().replace("pro", "flash")
-                        flash_model_name, _ = resolve_model_api(flash_short_name)
-                    except ValueError:
-                        logger.warning(
-                            "Could not auto-determine same-family Flash model for Pro '%s'. "
-                            "Fallback might be limited.",
-                            model_name_for_creation,
-                        )
-            elif "flash" in self.resolved_model_name.lower():
-                 flash_model_name = self.resolved_model_name
-                 # Could try to find a pro, but primary fallback is Pro -> Flash
-
             self.impl = GeminiAssistantImplementation(
                 api_key=api_key,
                 model_name=self.resolved_model_name,
                 assistant_id=self.assistant_id,
-                pro_model_name=pro_model_name,
-                flash_model_name=flash_model_name,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
@@ -162,10 +137,7 @@ class AssistantAPIClient:
             raise ValueError(f"Unsupported API type '{self.api_type}' for assistant initialization.")
         effective_model = self.resolved_model_name
         if model_override:
-            resolved_override_model, api_type_override = resolve_model_api(model_override)
-            if api_type_override != self.api_type:
-                raise ValueError(f"Model override '{model_override}' belongs to a different API type ({api_type_override}) than client ({self.api_type}).")
-            effective_model = resolved_override_model
+            effective_model, _ = resolve_model_api(model_override, self.api_type)
             logger.info(f"Overriding model for init/creation to: {effective_model}")
 
 
@@ -379,8 +351,8 @@ class AssistantAPIClient:
         *,
         prefer_live: bool = True,
     ) -> ModelCapabilities:
-        target = model_name or self.initial_model_name
-        return await _get_model_capabilities(target, prefer_live=prefer_live)
+        target = model_name or self.resolved_model_name
+        return await _get_model_capabilities(target, provider=self.api_type, prefer_live=prefer_live)
 
     async def list_registered_model_capabilities(
         self,
@@ -407,7 +379,7 @@ async def _demo():
         if not os.getenv(OPENAI_API_KEY_ENV):
             print(f"{OPENAI_API_KEY_ENV} not set. Skipping OpenAI demo.")
         else:
-            openai_client = AssistantAPIClient(model_name_for_creation="gpt-4o")
+            openai_client = AssistantAPIClient(model_name_for_creation="gpt-4o", provider="openai")
             await openai_client.init_assistant(name="OpenAI Demo Assistant", instructions="You are a witty and concise assistant.")
             
             await openai_client.start_run(user_message="Hello, OpenAI! Tell me a fun fact about programming.")
@@ -423,8 +395,7 @@ async def _demo():
         if not os.getenv(GOOGLE_API_KEY_ENV):
             print(f"{GOOGLE_API_KEY_ENV} not set. Skipping Gemini demo.")
         else:
-            # Use "gemini-2.5-pro" to test fallback, or "gemini-2.5-flash" for direct flash
-            gemini_client = AssistantAPIClient(model_name_for_creation="gemini-2.5-pro") # Test Pro, expects fallback
+            gemini_client = AssistantAPIClient(model_name_for_creation="models/gemini-2.5-pro", provider="google")
             await gemini_client.init_assistant(name="Gemini Demo Assistant", instructions="You are a poetic and brief assistant.")
             
             await gemini_client.start_run(user_message="Hello, Gemini! Write a short poem about code.")

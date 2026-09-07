@@ -11,9 +11,6 @@ from openai import AsyncOpenAI
 from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
-    _GEMINI_MODELS_FULL,
-    _KISSKI_MODELS_FULL,
-    _OPENAI_MODELS_FULL,
     get_kisski_api_key,
     get_kisski_base_url,
     resolve_model_api,
@@ -166,9 +163,10 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
 async def get_model_capabilities(
     model_name: str,
     *,
+    provider: ProviderType,
     prefer_live: bool = True,
 ) -> ModelCapabilities:
-    resolved_model_name, provider = resolve_model_api(model_name)
+    resolved_model_name, provider = resolve_model_api(model_name, provider)
 
     if provider == "google" and prefer_live:
         live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
@@ -198,9 +196,11 @@ async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
 ) -> list[ModelCapabilities]:
-    all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values(), *_KISSKI_MODELS_FULL.values()]))
+    """Return capabilities for models currently listed by configured providers."""
+    available = await list_available_models()
     return await asyncio.gather(
-        *(get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models)
+        *(get_model_capabilities(model, provider=provider, prefer_live=prefer_live)
+          for provider, models in available.items() for model in models)
     )
 
 
@@ -209,7 +209,8 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     Lists model IDs available to the current API keys.
     """
     providers: list[ProviderType]
-    if provider:
+    if provider is not None:
+        resolve_model_api("", provider)
         providers = [provider]
     else:
         providers = ["openai", "google", "kisski"]
