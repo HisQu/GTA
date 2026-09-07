@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Optional
 
+from dotenv import load_dotenv
 from google import genai
 from openai import AsyncOpenAI
 
@@ -259,3 +261,19 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 await client.close()
 
     return result
+
+
+async def _print_available_models() -> None:
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+    available = await list_available_models()
+    for provider, models in available.items():
+        print(f"{provider}:")
+        if not models:
+            print("  (none)")
+            continue
+        for model in models:
+            print(f"  {model}")
+
+
+if __name__ == "__main__":
+    asyncio.run(_print_available_models())
