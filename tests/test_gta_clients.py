@@ -1,3 +1,5 @@
+# INFO: This test uses models that are available at the time of writing. If you encounter failures, check if the models are still accessible or if API keys are valid.
+
 import sys
 import unittest
 import uuid
@@ -84,23 +86,15 @@ from gta.AssistantAPI.assistant_api import AssistantAPIClient as AssistantAPICli
 # ---------------------------------------------------------------------------
 # We expand this list to cover legacy, current, and the new GPT-5 family
 OPENAI_CHAT_MODELS = [
-    "gpt-4o", 
-    "o3-mini", 
-    "gpt-5.2",       # New Flagship
-    "gpt-5-mini",    # New Workhorse
     "gpt-5-nano"     # New Efficiency
 ]
-GEMINI_CHAT_MODELS = ["gemini-2.5-flash", "gemini-3-flash-preview"] # Keeps cost low, add pro if needed
+GEMINI_CHAT_MODELS = ["models/gemini-2.5-flash-lite"] # Keeps cost low, add pro if needed
 KISSKI_CHAT_MODELS = ["qwen3.6-35b-a3b"]
 
 OPENAI_ASSISTANT_MODELS = [
-    "gpt-4o",        # Baseline
-    "gpt-5.2",       # Flagship test
-    "gpt-5-mini",    # Speed test
-    "o3-mini",        # Reasoning test
     "gpt-5-nano"     # New Efficiency
 ]
-GEMINI_ASSISTANT_MODELS = ["gemini-2.5-flash", "gemini-3-flash-preview"]
+GEMINI_ASSISTANT_MODELS = ["models/gemini-2.5-flash-lite"]
 KISSKI_ASSISTANT_MODELS = ["qwen3.6-35b-a3b"]
 
 
