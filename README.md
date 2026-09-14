@@ -1,4 +1,4 @@
-pip # GPT Assistant (GTA)
+# GPT Assistant (GTA)
 
 Dieses Projekt stellt Python-basierte Clients für die Interaktion mit **OpenAIs GPT- (inkl. GPT-5)** und **Googles Gemini-Modellen (inkl. Gemini 3)** bereit. Es bietet API-Clients für Chat-Vervollständigungen und komplexere assistentenähnliche Interaktionen.
 
