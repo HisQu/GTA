@@ -147,6 +147,9 @@ def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
     Returns:
         A tuple of (model, provider), without static model validation.
     """
-    if provider not in Provider.__args__:
-        raise ValueError(f"Invalid provider: {provider}. Must be one of {Provider.__args__}")
+    from typing import get_args
+
+    valid_providers = get_args(Provider)
+    if provider not in valid_providers:
+        raise ValueError(f"Invalid provider: {provider}. Must be one of {valid_providers}")
     return model, provider
