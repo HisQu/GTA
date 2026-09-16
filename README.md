@@ -298,7 +298,7 @@ async with ChatAPIClient(model=selected_model, provider="kisski") as client:
     print(await client.send_message("Hallo!"))
 ```
 
-`get_model_capabilities(model, provider="kisski")` ben?tigt ebenfalls den Anbieter.
-`list_registered_model_capabilities()` fragt jetzt die verf?gbaren Modelle live ab;
+`get_model_capabilities(model, provider="kisski")` benötigt ebenfalls den Anbieter.
+`list_registered_model_capabilities()` fragt jetzt die verfügbaren Modelle live ab;
 `prefer_live=False` betrifft nur deren Metadaten. Unbekannte Limits bleiben `None`.
-Die Assistant-Fassade w?hlt keinen automatischen Gemini-Fallback mehr.
+Die Assistant-Fassade wählt keinen automatischen Gemini-Fallback mehr.
