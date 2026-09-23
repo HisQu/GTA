@@ -1,10 +1,11 @@
 import os
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from gta import AssistantAPIClient, ChatAPIClient
-from gta.capabilities import get_model_capabilities, list_available_models, list_registered_model_capabilities
+from gta.capabilities import ModelCapabilities, get_model_capabilities, list_available_models, list_registered_model_capabilities
 
 
 class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
@@ -63,7 +64,7 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(c.model_name, c.provider) for c in caps], [
             ("new-model", "openai"), ("new-model", "kisski")
         ])
-        self.assertTrue(all(c.source == "unknown" for c in caps))
+        self.assertEqual([c.source for c in caps], ["unknown", "live"])
 
     async def test_static_capabilities_do_not_cross_provider_boundary(self):
         openai = await get_model_capabilities("gpt-4o", provider="openai", prefer_live=False)
@@ -87,3 +88,57 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(caps.context_window_tokens)
         self.assertIsNone(caps.max_output_tokens)
         self.assertIsNone(caps.supports_tools)
+
+    async def test_capability_listing_reuses_one_kisski_availability_snapshot(self):
+        sdk = MagicMock()
+        sdk.models.list = AsyncMock(return_value=SimpleNamespace(data=[
+            SimpleNamespace(id="qwen3.6-35b-a3b"),
+            SimpleNamespace(id="future-one"),
+            SimpleNamespace(id="future-two"),
+        ]))
+        sdk.close = AsyncMock()
+        with (
+            patch.dict(os.environ, {"KISSKI_API_KEY": "test-key"}, clear=True),
+            patch("gta.capabilities.AsyncOpenAI", return_value=sdk),
+        ):
+            caps = await list_registered_model_capabilities(prefer_live=True)
+        sdk.models.list.assert_awaited_once()
+        sdk.close.assert_awaited_once()
+        by_name = {cap.model_name: cap for cap in caps}
+        self.assertEqual(by_name["qwen3.6-35b-a3b"].source, "static")
+        for model in ("future-one", "future-two"):
+            self.assertEqual(by_name[model].source, "live")
+            self.assertIsNone(by_name[model].context_window_tokens)
+            self.assertIsNone(by_name[model].supports_tools)
+
+    async def test_google_capability_fetch_has_bounded_fanout(self):
+        active = 0
+        peak = 0
+
+        async def fetch(model):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0.001)
+                return ModelCapabilities(model, "google", None, None, None, "live")
+            finally:
+                active -= 1
+
+        models = [f"models/future-{n}" for n in range(19)]
+        with (
+            patch("gta.capabilities.list_available_models", new_callable=AsyncMock) as listing,
+            patch("gta.capabilities._fetch_gemini_live_capabilities", side_effect=fetch),
+        ):
+            listing.return_value = {"openai": [], "google": models, "kisski": []}
+            caps = await list_registered_model_capabilities(max_concurrency=3)
+        self.assertEqual([cap.model_name for cap in caps], models)
+        self.assertEqual(peak, 3)
+        self.assertEqual(active, 0)
+
+    async def test_invalid_capability_fanout_limit_rejected_before_listing(self):
+        with patch("gta.capabilities.list_available_models", new_callable=AsyncMock) as listing:
+            for limit in (0, -1, True, 1.5):
+                with self.subTest(limit=limit), self.assertRaises(ValueError):
+                    await list_registered_model_capabilities(max_concurrency=limit)
+            listing.assert_not_awaited()

@@ -147,6 +147,19 @@ def _static_model_capabilities(
     return _to_model_capabilities(model_name, provider, "static", static_raw)
 
 
+def _unknown_model_capabilities(
+    model_name: str, provider: ProviderType, source: CapabilitySource = "unknown"
+) -> ModelCapabilities:
+    return ModelCapabilities(
+        model_name=model_name,
+        provider=provider,
+        context_window_tokens=None,
+        max_output_tokens=None,
+        supports_tools=None,
+        source=source,
+    )
+
+
 async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
     api_key = get_kisski_api_key()
     if not api_key:
@@ -160,13 +173,8 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
             return None
         # KISSKI confirms availability but does not expose limits. Fall back to
         # GTA-owned static metadata instead of returning an unusable live shell.
-        return _static_model_capabilities(model_name, "kisski") or ModelCapabilities(
-            model_name=model_name,
-            provider="kisski",
-            context_window_tokens=None,
-            max_output_tokens=None,
-            supports_tools=None,
-            source="live",
+        return _static_model_capabilities(model_name, "kisski") or _unknown_model_capabilities(
+            model_name, "kisski", "live"
         )
     except Exception:
         return None
@@ -196,26 +204,42 @@ async def get_model_capabilities(
     if static_caps is not None:
         return static_caps
 
-    return ModelCapabilities(
-        model_name=resolved_model_name,
-        provider=provider,
-        context_window_tokens=None,
-        max_output_tokens=None,
-        supports_tools=None,
-        source="unknown",
-    )
+    return _unknown_model_capabilities(resolved_model_name, provider)
 
 
 async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
+    max_concurrency: int = 8,
 ) -> list[ModelCapabilities]:
-    """Return capabilities for models currently listed by configured providers."""
+    """Return listed models' capabilities with bounded Google metadata requests."""
+    if type(max_concurrency) is not int or max_concurrency < 1:
+        raise ValueError("max_concurrency must be a positive integer")
     available = await list_available_models()
-    return await asyncio.gather(
-        *(get_model_capabilities(model, provider=provider, prefer_live=prefer_live)
-          for provider, models in available.items() for model in models)
-    )
+    entries = [(provider, model) for provider, models in available.items() for model in models]
+    results: list[ModelCapabilities | None] = [None] * len(entries)
+    google_live: list[tuple[int, str]] = []
+    for index, (provider, model) in enumerate(entries):
+        if provider == "kisski":
+            # The listing has already confirmed availability; another /models
+            # request per model would duplicate the same provider call.
+            results[index] = _static_model_capabilities(model, "kisski") or _unknown_model_capabilities(
+                model, "kisski", "live"
+            )
+        elif provider == "google" and prefer_live:
+            google_live.append((index, model))
+        else:
+            results[index] = await get_model_capabilities(model, provider=provider, prefer_live=False)
+
+    for offset in range(0, len(google_live), max_concurrency):
+        batch = google_live[offset:offset + max_concurrency]
+        capabilities = await asyncio.gather(*(
+            get_model_capabilities(model, provider="google", prefer_live=True)
+            for _, model in batch
+        ))
+        for (index, _), capability in zip(batch, capabilities):
+            results[index] = capability
+    return [capability for capability in results if capability is not None]
 
 
 async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
