@@ -105,12 +105,8 @@ class ChatAPIClient:
                 provider_name="KISSKI",
             )
         elif self.api_type == "codex-cli":
-            codex_cmd = os.getenv("GTA_CODEX_COMMAND")
-            if not codex_cmd:
-                raise EnvironmentError("GTA_CODEX_COMMAND not set")
 
             self.impl = CodexChatImplementation(
-                command=codex_cmd.split(),
                 model_name=self.model_name,
                 prompt=prompt,
                 max_retries=max_retries,

@@ -70,6 +70,7 @@ class CodexAssistantImplementation:
         if not self.command:
             raise EnvironmentError("GTA_CODEX_COMMAND is empty")
         request = {"input": text, "config": {"model": "codex", "requestPrompt": self.system_instruction or ""}}
+        
         process = await asyncio.create_subprocess_exec(
             *self.command,
             stdin=asyncio.subprocess.PIPE,

@@ -1,5 +1,5 @@
 {
   "dependencies": {
-    "codex-harness": "file:../../Codex-Harness"
+    "codex-harness": "git+https://github.com/HisQu/Codex-Harness.git#main"
   }
 }
