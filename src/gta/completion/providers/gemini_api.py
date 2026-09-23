@@ -17,6 +17,7 @@ from ..models import (
 )
 from ..service import Credentials
 from ._common import (
+    close_provider_client,
     json_arguments,
     require_api,
     tool_arguments,
@@ -53,13 +54,14 @@ class GeminiAdapter:
             )
         from google.genai import types
 
-        client = self.client_factory(
-            api_key=key,
-            http_options=types.HttpOptions(
-                retry_options=types.HttpRetryOptions(attempts=1), timeout=60_000
-            ),
-        )
+        client = None
         try:
+            client = self.client_factory(
+                api_key=key,
+                http_options=types.HttpOptions(
+                    retry_options=types.HttpRetryOptions(attempts=1), timeout=60_000
+                ),
+            )
             system = "\n\n".join(
                 message.content or ""
                 for message in request.messages
@@ -200,8 +202,8 @@ class GeminiAdapter:
                 timeout_seconds=60.0,
             ) from None
         finally:
-            await client.aio.aclose()
-            client.close()
+            if client is not None:
+                await close_provider_client(client, google=True)
 
     async def close(self) -> None:
         """No retained client exists between calls."""

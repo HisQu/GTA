@@ -1,5 +1,36 @@
 # Completion boundary (0.4.0a1)
 
+## Model discovery for a selected API connection
+
+The explicit catalogue takes the same per-call `Credentials` value as completion.
+It returns raw provider model IDs; a model's presence in a listing does not prove
+tool support. Unknown context, output and tool capabilities remain `None`.
+
+```python
+from gta.capabilities import list_registered_model_capabilities
+from gta.completion import Credentials
+
+entries = await list_registered_model_capabilities(
+    credentials_by_provider={
+        "openai": Credentials(api_key=selected_connection_key),
+    },
+    prefer_live=True,
+)
+# Each entry has provider, model_name, source and nullable capabilities.
+```
+
+`list_available_models(credentials_by_provider=...)` returns only the selected
+providers. Explicit calls require credentials and never inspect environment keys;
+KISSKI uses GTA's default endpoint unless the selected connection supplies a base URL. Anthropic discovery
+requires the optional `anthropic` extra. Provider failures raise typed errors
+with sanitized messages. The no-argument discovery functions remain available
+for older environment-configured callers during their migration.
+
+Prompt builders that need a synchronous, offline context limit can call
+`get_static_model_capabilities(raw_model_id, provider="google")`. It reads the
+same GTA metadata table as the async lookup and returns unknown fields as `None`;
+it does not verify model availability or spawn an event loop.
+
 The new `gta.completion` API supplies a stateless, versioned boundary for DMW and
 future local runners. It is additive: existing Chat/Assistant consumers have not
 been migrated. The branch builds on the explicit-provider 0.3 API; applications

@@ -9,7 +9,13 @@ from typing import Any
 from ..errors import GTAProviderError, InvalidRequestError, UnavailableError
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
 from ..service import Credentials
-from ._common import json_arguments, require_api, tool_arguments, translate_error
+from ._common import (
+    close_provider_client,
+    json_arguments,
+    require_api,
+    tool_arguments,
+    translate_error,
+)
 
 
 def _default_client(**kwargs: Any) -> Any:
@@ -103,8 +109,9 @@ class AnthropicAdapter:
                 }
                 for tool in request.tools
             ]
-        client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
+        client = None
         try:
+            client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
             raw = await client.messages.create(**params)
             text = "".join(block.text for block in raw.content if block.type == "text")
             calls = tuple(
@@ -147,7 +154,8 @@ class AnthropicAdapter:
                 timeout_seconds=60.0,
             ) from None
         finally:
-            await client.close()
+            if client is not None:
+                await close_provider_client(client)
 
     async def close(self) -> None:
         """No retained client exists between calls."""

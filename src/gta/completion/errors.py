@@ -23,6 +23,12 @@ class UnavailableError(GTAProviderError):
     code = "unavailable"
 
 
+class ProviderCleanupError(GTAProviderError):
+    """The call may have succeeded; retrying it could bill twice."""
+
+    code = "provider_cleanup"
+
+
 class RateLimitedError(GTAProviderError):
     code = "rate_limited"
 
@@ -45,6 +51,7 @@ __all__ = [
     "ContextTooLongError",
     "GTAProviderError",
     "InvalidRequestError",
+    "ProviderCleanupError",
     "ProviderRequestTimeoutError",
     "RateLimitedError",
     "UnavailableError",

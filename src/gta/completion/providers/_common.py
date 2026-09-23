@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -16,12 +17,36 @@ from ..errors import (
     ContextTooLongError,
     GTAProviderError,
     InvalidRequestError,
+    ProviderCleanupError,
     ProviderRequestTimeoutError,
     RateLimitedError,
     UnavailableError,
 )
 from ..models import CompletionRequest
 from ..service import Credentials
+
+
+async def close_provider_client(client: Any, *, google: bool = False) -> None:
+    """Close one scoped SDK client without changing the call's primary outcome."""
+    primary_error = sys.exc_info()[0] is not None
+    cleanup_error: Exception | None = None
+    if google:
+        try:
+            await client.aio.aclose()
+        except Exception as error:
+            cleanup_error = error
+        finally:
+            try:
+                client.close()
+            except Exception as error:
+                cleanup_error = error
+    else:
+        try:
+            await client.close()
+        except Exception as error:
+            cleanup_error = error
+    if cleanup_error is not None and not primary_error:
+        raise ProviderCleanupError("Provider client cleanup failed") from None
 
 
 def require_api(

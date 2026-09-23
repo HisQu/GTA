@@ -6,11 +6,19 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from gta.model_definitions import DEFAULT_KISSKI_BASE_URL
+
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
 from ..service import Credentials
-from ._common import json_arguments, require_api, tool_arguments, translate_error
+from ._common import (
+    close_provider_client,
+    json_arguments,
+    require_api,
+    tool_arguments,
+    translate_error,
+)
 
-KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
+KISSKI_BASE_URL = DEFAULT_KISSKI_BASE_URL
 
 
 def _default_client(**kwargs: Any) -> Any:
@@ -45,8 +53,9 @@ class KISSKIAdapter:
             "timeout": 60.0,
         }
         client_args["base_url"] = credentials.base_url or KISSKI_BASE_URL
-        client = self.client_factory(**client_args)
+        client = None
         try:
+            client = self.client_factory(**client_args)
             messages: list[dict[str, Any]] = []
             for message in request.messages:
                 item: dict[str, Any] = {"role": message.role}
@@ -127,7 +136,8 @@ class KISSKIAdapter:
                 timeout_seconds=60.0,
             ) from None
         finally:
-            await client.close()
+            if client is not None:
+                await close_provider_client(client)
 
     async def close(self) -> None:
         """No retained client exists between calls."""

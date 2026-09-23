@@ -12,3 +12,5 @@ conversations/
 logs/
 .venv
 *.egg-info/
+build/
+dist/

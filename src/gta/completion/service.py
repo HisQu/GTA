@@ -65,7 +65,7 @@ class CompletionLimiter:
     """Explicitly shared per-loop limiter, keyed by provider and raw model id."""
 
     def __init__(self, default_limit: int = 8) -> None:
-        if default_limit < 1:
+        if type(default_limit) is not int or default_limit < 1:
             raise ValueError("default_limit must be positive")
         self.default_limit = default_limit
         self._loop: asyncio.AbstractEventLoop | None = None

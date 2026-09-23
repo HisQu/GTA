@@ -16,7 +16,13 @@ from ..models import (
     Usage,
 )
 from ..service import Credentials
-from ._common import json_arguments, require_api, tool_arguments, translate_error
+from ._common import (
+    close_provider_client,
+    json_arguments,
+    require_api,
+    tool_arguments,
+    translate_error,
+)
 
 
 def _default_client(**kwargs: Any) -> Any:
@@ -45,8 +51,9 @@ class OpenAIAdapter:
             raise InvalidRequestError(
                 "OpenAI connection does not accept a custom base URL"
             )
-        client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
+        client = None
         try:
+            client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
             inputs: list[dict[str, Any]] = []
             for message in request.messages:
                 if message.role == "assistant" and message.provider_state is not None:
@@ -155,7 +162,8 @@ class OpenAIAdapter:
                 timeout_seconds=60.0,
             ) from None
         finally:
-            await client.close()
+            if client is not None:
+                await close_provider_client(client)
 
     async def close(self) -> None:
         """No retained client exists between calls."""
