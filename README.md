@@ -156,7 +156,7 @@ client = ChatAPIClient(
 
 # Schnell aufgeben (z.B. für interaktive Anwendungen)
 client_fast = ChatAPIClient(
-    model="gpt4o", provider="openai",
+    model="gpt-4o", provider="openai",
     max_retries=2,       # Nur 1 Wiederholung
     retry_max_wait=5.0   # Maximal 5 Sekunden warten
 )
@@ -233,7 +233,7 @@ python -m pytest
 
 ## KISSKI-Modelle aktualisieren
 
-KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. GTA verwaltet Modellnamen, Aufrufparameter und Capability-Limits in `src/gta/model_definitions.py` und `src/gta/capabilities.py`. Die Live-Verfügbarkeit wird über KISSKI `/v1/models` geprüft.
+KISSKI wird über die OpenAI-kompatible AcademicCloud API angesprochen. GTA ermittelt Modell-IDs live über KISSKI `/v1/models`; Aufrufparameter und bekannte Capability-Limits stehen in `src/gta/model_definitions.py` und `src/gta/capabilities.py`.
 
 Nützliche Checks nach einer Modellaktualisierung:
 
@@ -242,49 +242,11 @@ python tests/show_available_kisski_models.py
 python -m pytest tests/test_capabilities_light.py tests/test_kisski_assistant_impl.py
 ```
 
-## Unterstützte Modelle (Auszug)
-
-Die vollständigen Definitionen finden Sie in `src/gta/model_definitions.py`. Hier sind die wichtigsten Aliases:
-
-### OpenAI (GPT-5 Family & Legacy)
-*Neue Modelle unterstützen Prompt Caching (50% Kostenersparnis bei Input).*
-
-| Kurzname | Vollständiger API-Name | Beschreibung |
-| :--- | :--- | :--- |
-| `gpt5-pro` | `gpt-5.2-pro` | **Flagship**. Maximale Intelligenz, Reasoning. Teuer. |
-| `gpt5` | `gpt-5.2` | **Standard**. Beste Balance aus Leistung und Kosten. |
-| `gpt5-mini`| `gpt-5-mini` | **Economy**. Schnell, hoher Durchsatz, günstig. |
-| `gpt5-nano`| `gpt-5-nano` | **Ultra-Low**. Geringste Latenz, für einfache Tasks. |
-| `codex` | `gpt-5.1-codex` | Spezialisiert auf Code & Tech-Doku. |
-| `gpt4o` | `gpt-4o` | Zuverlässiges Legacy-Flagship. |
-| `o3` | `o3-mini` | Schnelles Reasoning-Modell. |
-
-### Google Gemini (Gemini 3 Family)
-*Basiert auf Google GenAI SDK v1.0.*
-
-| Kurzname | Vollständiger API-Name | Beschreibung |
-| :--- | :--- | :--- |
-| `gemini-pro` | `gemini-3-pro-preview` | **Gemini 3 Pro**. Agentic Workflows, Deep Reasoning. |
-| `gemini-flash`| `gemini-3-flash-preview`| **Gemini 3 Flash**. Pro-Level Intelligenz, extrem schnell. |
-| `gemini-image`| `gemini-3-pro-image-preview` | **Nano Banana**. State-of-the-Art Bildgenerierung. |
-| `gemini-2.5-flash` | `gemini-2.5-flash` | Legacy Flash Modell. |
-
-### KISSKI / AcademicCloud
-*OpenAI-kompatible API; Modellmetadaten werden von GTA verwaltet.*
-
-| Kurzname | Vollständiger API-Name | Beschreibung |
-| :--- | :--- | :--- |
-| `kisski` | `qwen3.6-35b-a3b` | GTA-Standardmodell für KISSKI. |
-| `kisski-default` | `qwen3.6-35b-a3b` | Alias für den KISSKI-Standard. |
-| `kisski-qwen` | `qwen3.6-35b-a3b` | Qwen Default. |
-| `kisski-coder` | `qwen3-coder-next` | Coding-orientiertes Qwen Modell. |
-| `kisski-llama` | `meta-llama-3.1-8b-instruct` | Llama 3.1 8B Instruct. |
-
 ### Dynamische Modellauswahl
 
 `provider` ist bei beiden Clients erforderlich (`openai`, `google`, `kisski`).
-Modell-IDs werden unver?ndert weitergegeben; fr?here Kurzformen entfallen.
-Die Schl?ssel werden weiterhin aus den Umgebungsvariablen geladen.
+Modell-IDs werden unverändert weitergegeben; frühere Kurzformen entfallen.
+Die Schlüssel werden weiterhin aus den Umgebungsvariablen geladen.
 
 ```python
 from gta import ChatAPIClient, list_available_models
@@ -292,7 +254,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 available = await list_available_models(provider="kisski")
-# available["kisski"] als Dropdown anzeigen; die gew?hlte ID ?bernehmen.
+# available["kisski"] als Dropdown anzeigen; die gewählte ID übernehmen.
 selected_model = available["kisski"][0]  # Beispiel: erstes Modell, sofern vorhanden
 async with ChatAPIClient(model=selected_model, provider="kisski") as client:
     print(await client.send_message("Hallo!"))
@@ -300,5 +262,12 @@ async with ChatAPIClient(model=selected_model, provider="kisski") as client:
 
 `get_model_capabilities(model, provider="kisski")` benötigt ebenfalls den Anbieter.
 `list_registered_model_capabilities()` fragt jetzt die verfügbaren Modelle live ab;
-`prefer_live=False` betrifft nur deren Metadaten. Unbekannte Limits bleiben `None`.
+`prefer_live=False` betrifft nur deren Metadaten. Die Modellliste kann auch Modelle ohne Chat-Unterstützung enthalten; unbekannte Limits und Tool-Unterstützung bleiben `None`.
 Die Assistant-Fassade wählt keinen automatischen Gemini-Fallback mehr.
+
+### Migration auf 0.3
+
+Dies ist eine inkompatible API-Änderung. Projekte mit fest gepinnter GTA-Version
+müssen beim Aktualisieren an `ChatAPIClient`, `AssistantAPIClient`,
+`resolve_model_api` und `get_model_capabilities` den Anbieter übergeben und
+frühere Kurzformen durch rohe Modell-IDs des jeweiligen Anbieters ersetzen.

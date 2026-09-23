@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from gta import AssistantAPIClient, ChatAPIClient
-from gta.capabilities import list_available_models, list_registered_model_capabilities
+from gta.capabilities import get_model_capabilities, list_available_models, list_registered_model_capabilities
 
 
 class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
@@ -64,3 +64,26 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
             ("new-model", "openai"), ("new-model", "kisski")
         ])
         self.assertTrue(all(c.source == "unknown" for c in caps))
+
+    async def test_static_capabilities_do_not_cross_provider_boundary(self):
+        openai = await get_model_capabilities("gpt-4o", provider="openai", prefer_live=False)
+        kisski = await get_model_capabilities("gpt-4o", provider="kisski", prefer_live=False)
+        self.assertEqual(openai.source, "static")
+        self.assertEqual(kisski.source, "unknown")
+        self.assertIsNone(kisski.context_window_tokens)
+        self.assertIsNone(kisski.supports_tools)
+
+    async def test_new_kisski_model_has_unknown_tool_support_when_listed_live(self):
+        model = "new-kisski-model"
+        sdk = MagicMock()
+        sdk.models.list = AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(id=model)]))
+        sdk.close = AsyncMock()
+        with (
+            patch("gta.capabilities.get_kisski_api_key", return_value="test-key"),
+            patch("gta.capabilities.AsyncOpenAI", return_value=sdk),
+        ):
+            caps = await get_model_capabilities(model, provider="kisski", prefer_live=True)
+        self.assertEqual(caps.source, "live")
+        self.assertIsNone(caps.context_window_tokens)
+        self.assertIsNone(caps.max_output_tokens)
+        self.assertIsNone(caps.supports_tools)
