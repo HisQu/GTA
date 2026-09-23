@@ -36,8 +36,9 @@ jobs:
       - name: Completion lint
         run: >-
           uv run --no-sync ruff check src/gta/completion src/gta/capabilities.py
+          src/gta/model_filter.py tests/test_text_generation_filter.py
           tests/test_completion_contract.py tests/test_completion_service.py
           tests/test_completion_tools.py tests/test_completion_providers.py
           tests/test_completion_review.py tests/test_explicit_catalog.py tests/conftest.py
       - name: Completion types
-        run: uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion src/gta/capabilities.py
+        run: uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion src/gta/capabilities.py src/gta/model_filter.py

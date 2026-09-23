@@ -27,6 +27,7 @@ from gta.model_definitions import (
     get_kisski_api_key,
     get_kisski_base_url,
 )
+from gta.model_filter import is_text_generation_candidate
 
 CapabilitySource = Literal["live", "static", "unknown"]
 ProviderType = Literal["openai", "google", "kisski", "anthropic"]
@@ -276,15 +277,19 @@ async def list_registered_model_capabilities(
     prefer_live: bool = True,
     max_concurrency: int = 8,
     credentials_by_provider: Mapping[ProviderType, Credentials] | _Unset = _OMITTED,
+    text_generation_only: bool = False,
 ) -> list[ModelCapabilities]:
     """Return listed models' capabilities with bounded Google metadata requests."""
     if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
     explicit_credentials = None if isinstance(credentials_by_provider, _Unset) else credentials_by_provider
     available = (
-        await list_available_models()
+        await list_available_models(text_generation_only=text_generation_only)
         if explicit_credentials is None
-        else await list_available_models(credentials_by_provider=explicit_credentials)
+        else await list_available_models(
+            credentials_by_provider=explicit_credentials,
+            text_generation_only=text_generation_only,
+        )
     )
     entries = [(provider, model) for provider, models in available.items() for model in models]
     results: list[ModelCapabilities | None] = [None] * len(entries)
@@ -324,12 +329,15 @@ async def list_registered_model_capabilities(
 
 async def _list_models(
     provider: ProviderType, key: str, *, base_url: str | None = None,
-    explicit: bool = False,
+    explicit: bool = False, text_generation_only: bool = False,
 ) -> list[str]:
     """One provider listing path; explicit calls sanitize SDK failures."""
     try:
         return await asyncio.wait_for(
-            _raw_list_models(provider, key, base_url=base_url, explicit=explicit),
+            _raw_list_models(
+                provider, key, base_url=base_url,
+                text_generation_only=text_generation_only,
+            ),
             timeout=60.0,
         )
     except Exception as error:
@@ -341,7 +349,8 @@ async def _list_models(
 
 
 async def _raw_list_models(
-    provider: ProviderType, key: str, *, base_url: str | None, explicit: bool,
+    provider: ProviderType, key: str, *, base_url: str | None,
+    text_generation_only: bool,
 ) -> list[str]:
     if provider in ("openai", "kisski"):
         client = None
@@ -351,7 +360,11 @@ async def _raw_list_models(
                 if provider == "kisski"
                 else AsyncOpenAI(api_key=key, max_retries=0, timeout=60.0)
             )
-            return await _collect_model_ids(client.models.list())
+            ids = await _collect_model_ids(client.models.list())
+            return (
+                [model for model in ids if is_text_generation_candidate(model, provider)]
+                if text_generation_only else ids
+            )
         finally:
             if client is not None:
                 await close_provider_client(client)
@@ -363,11 +376,22 @@ async def _raw_list_models(
                 retry_options=genai.types.HttpRetryOptions(attempts=1),
             ))
             pager = await google_client.aio.models.list()
-            ids: set[str] = set()
+            google_ids: set[str] = set()
             async for item in pager:
                 if item.name:
-                    ids.add(str(item.name))
-            return sorted(ids)
+                    model_id = str(item.name)
+                    if text_generation_only:
+                        actions = getattr(item, "supported_actions", None)
+                        if not isinstance(actions, (list, tuple, set, frozenset)):
+                            actions = getattr(item, "supported_generation_methods", None)
+                        if not isinstance(actions, (list, tuple, set, frozenset)):
+                            actions = None
+                        if not is_text_generation_candidate(
+                            model_id, provider, supported_actions=actions,
+                        ):
+                            continue
+                    google_ids.add(model_id)
+            return sorted(google_ids)
         finally:
             if google_client is not None:
                 await close_provider_client(google_client, google=True)
@@ -378,7 +402,11 @@ async def _raw_list_models(
     client = None
     try:
         client = sdk.AsyncAnthropic(api_key=key, max_retries=0, timeout=60.0)
-        return await _collect_model_ids(client.models.list())
+        ids = await _collect_model_ids(client.models.list())
+        return (
+            [model for model in ids if is_text_generation_candidate(model, provider)]
+            if text_generation_only else ids
+        )
     finally:
         if client is not None:
             await close_provider_client(client)
@@ -398,9 +426,13 @@ async def list_available_models(
     provider: Optional[ProviderType] = None,
     *,
     credentials_by_provider: Mapping[ProviderType, Credentials] | _Unset = _OMITTED,
+    text_generation_only: bool = False,
 ) -> dict[ProviderType, list[str]]:
     """
     Lists model IDs available to the current API keys.
+
+    The opt-in filter removes known non-text/specialist model families. An
+    unknown ID remains a candidate, not a guarantee of endpoint compatibility.
     """
     if not isinstance(credentials_by_provider, _Unset):
         if not isinstance(credentials_by_provider, Mapping):
@@ -416,7 +448,7 @@ async def list_available_models(
             key = _explicit_key(credentials)
             explicit_result[name] = await _list_models(
                 name, key, base_url=credentials.base_url or DEFAULT_KISSKI_BASE_URL,
-                explicit=True,
+                explicit=True, text_generation_only=text_generation_only,
             )
         return explicit_result
 
@@ -437,7 +469,8 @@ async def list_available_models(
         )
         if legacy_key:
             result[name] = await _list_models(
-                name, legacy_key, base_url=get_kisski_base_url() if name == "kisski" else None
+                name, legacy_key, base_url=get_kisski_base_url() if name == "kisski" else None,
+                text_generation_only=text_generation_only,
             )
 
     return result

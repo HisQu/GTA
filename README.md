@@ -273,6 +273,19 @@ explicit credentials, retry/deadline ownership and the later local-runner bounda
 The existing DMW/OPA/NER consumers require coordinated migration before changing
 their dependency pins.
 
+For ordinary instruction-response dropdowns, use
+`list_available_models(text_generation_only=True)` or
+`list_registered_model_capabilities(text_generation_only=True)`. The default
+remains the complete provider inventory. GTA excludes known embedding, audio,
+image, moderation, deep-research and other specialist families; Google's model
+listing also supplies `supported_actions` when available. Unknown future IDs
+remain candidates, not certified compatible with every API endpoint. The
+selection keeps each provider and raw model ID unchanged. See the
+[OpenAI models API](https://developers.openai.com/api/reference/resources/models),
+[OpenAI deep research guide](https://developers.openai.com/api/docs/guides/deep-research),
+and [Gemini models API](https://ai.google.dev/api/models) for provider metadata
+and specialist workflow requirements.
+
 ### Migration auf 0.3
 
 Dies ist eine inkompatible API-Änderung. Projekte mit fest gepinnter GTA-Version
