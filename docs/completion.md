@@ -1,0 +1,110 @@
+# Completion boundary (0.4.0a1)
+
+The new `gta.completion` API supplies a stateless, versioned boundary for DMW and
+future local runners. It is additive: existing Chat/Assistant consumers have not
+been migrated. The branch builds on the explicit-provider 0.3 API; applications
+must test their complete dependency graph before changing a GTA pin.
+
+## Ownership
+
+- GTA owns provider calls, wire translation, typed failures, bounded transport
+  retries, concurrency, usage and provider-native replay data. It executes no DMW
+  tools and stores no threads, keys or workflow records.
+- DMW owns the full transcript, project/actor authorization, tool execution,
+  review/acceptance, selected connection and persistence. Installation versus
+  personal billing is DMW policy, not a separate GTA transport.
+- A later local runner owns device pairing and dispatch transport. Provider-owned
+  sign-in and session files remain local. `connection_mode="local"` is representable
+  now but the API adapters reject it; there is no implemented CLI adapter yet.
+
+## Example without network access
+
+```python
+import asyncio
+from gta.completion import (
+    CompletionRequest, CompletionResponse, CompletionService, Message, MockAdapter,
+)
+
+async def main():
+    fixture = CompletionResponse(message=Message(role="assistant", content="Ready"))
+    async with CompletionService(MockAdapter([fixture])) as completion:
+        result = await completion.complete(CompletionRequest(
+            provider="fixture", model="fixture", connection_mode="mock",
+            messages=(Message(role="user", content="Check the workflow"),),
+        ))
+        print(result.message.content)
+
+asyncio.run(main())
+```
+
+For API calls, choose `KISSKIAdapter`, `GeminiAdapter`, `OpenAIAdapter`, or
+`AnthropicAdapter` from `gta.completion.providers`. Their explicit provider IDs are
+`kisski`, `google`, `openai`, and `anthropic`. Use the provider's exact model ID and
+pass `Credentials(api_key=...)` separately to `complete`; credentials never appear
+in the serialized request. Only KISSKI accepts an explicitly supplied compatible
+`base_url`. Anthropic requires the optional `gta[anthropic]` installation.
+
+OpenAI uses Responses with `store=False`. KISSKI uses Chat Completions; Gemini and
+Anthropic use their official asynchronous SDKs. Each call owns and closes its SDK
+client, including cancellation paths; clients are not cached by API key. SDK
+retries are disabled, and the service is the only immediate retry owner.
+
+## Contract and policy
+
+`CompletionRequest`/`CompletionResponse` use strict Pydantic validation and wire
+schema version 1. `to_dict`, `request_from_dict` and `response_from_dict` round-trip
+JSON. Models prevent attribute assignment; nested JSON objects are copied at
+validation but remain mutable. Pass serialized copies across trust boundaries.
+
+Every request contains the full ordered transcript. A response message can carry
+identity-bound opaque `provider_state`: OpenAI ordered output/encrypted reasoning,
+or Gemini content/thought signatures. Persist this with the message and leave its
+interpretation to GTA. This data can be necessary for correct native tool replay;
+it is different from the optional request `session` cursor. Resume optimization is
+not implemented. Emulation starts from the text transcript and discards native
+state. Unknown wire versions and state for another provider/model/mode are rejected.
+
+Use one `CompletionLimiter` shared by all services in a worker event loop. Its
+provider/model limits apply across credentials. Separate limiter instances do not
+coordinate; sharing one across event loops is rejected. Multiple worker processes
+need a separate coordination policy. `RetryPolicy` configures attempts, total
+deadline and backoff. The deadline covers the concurrency queue, calls, retries
+and the one allowed emulation correction. Provider `Retry-After` is never shortened;
+an excessive wait returns the typed rate-limit failure for DMW to reschedule.
+SDK transport waits are capped at 60 seconds; the service may impose a shorter
+overall deadline. Cancellation propagates as `asyncio.CancelledError`.
+
+Native tools require an explicit `native_tools=True` adapter configuration after
+the selected model's support is verified. For other text models, set
+`tool_mode="emulated"`. Emulation returns the same `ToolCall` objects and requests
+at most one malformed-output correction. GTA never executes tools; the caller
+must validate arguments and authorization before execution. A model listed by a
+provider is not proof of chat, tool, or subscription eligibility.
+
+Unknown usage is `None`, never zero. Returned usage includes cached input tokens
+where exposed; emulation correction usage is added only where both values are
+known. Monetary cost and quota are not fabricated. `estimate_tokens` is a rough,
+model-independent character heuristic marked as an estimate, unsuitable for a
+hard context-limit guarantee. Existing `gta.capabilities` remains the single model
+catalogue; migration of its legacy environment-based credential lookup is still
+required before DMW exposes personal model discovery.
+
+## Verification and remaining gates
+
+```text
+uv sync --frozen --extra test --extra anthropic --group quality
+uv run --no-sync python -m pytest -q
+uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion
+```
+
+Tests default to offline execution, clear ambient provider keys and block external
+sockets. Loopback remains available for Windows asyncio internals. Legacy live
+tests are collected only with `GTA_LIVE_TESTS=1`; they can incur provider charges.
+The offline suite tests actual SDK-shaped serialization and fake transports. It
+does not certify a live model, quota, API key, or CLI login. Record live smoke
+evidence for every enabled provider/model/tool mode before production cutover.
+
+DMW, OPA and NER still have legacy aliases and calls without an explicit provider.
+Migrate those pinned consumers together; do not update only GTA inside a running
+DMW environment. Connections, local sign-in, pairing, installers, sessions and
+provider batch APIs remain separate delivery steps.

@@ -1,0 +1,153 @@
+"""Anthropic Messages API adapter; the SDK is an optional dependency."""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable
+from typing import Any
+
+from ..errors import GTAProviderError, InvalidRequestError, UnavailableError
+from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
+from ..service import Credentials
+from ._common import json_arguments, require_api, tool_arguments, translate_error
+
+
+def _default_client(**kwargs: Any) -> Any:
+    try:
+        anthropic = importlib.import_module("anthropic")
+    except ImportError as error:
+        raise UnavailableError(
+            "Install the optional Anthropic SDK for Anthropic API calls"
+        ) from error
+    return anthropic.AsyncAnthropic(**kwargs)
+
+
+class AnthropicAdapter:
+    def __init__(
+        self,
+        *,
+        native_tools: bool = False,
+        client_factory: Callable[..., Any] = _default_client,
+    ) -> None:
+        self.native_tools = native_tools
+        self.client_factory = client_factory
+
+    async def complete(
+        self, request: CompletionRequest, credentials: Credentials | None
+    ) -> CompletionResponse:
+        key = require_api(
+            request, credentials, "anthropic", native_tools=self.native_tools
+        )
+        if credentials is not None and credentials.base_url:
+            raise InvalidRequestError(
+                "Anthropic API connection does not accept a custom base URL"
+            )
+        system = "\n\n".join(
+            message.content or ""
+            for message in request.messages
+            if message.role in ("system", "developer")
+        )
+        messages: list[dict[str, Any]] = []
+        for message in request.messages:
+            if message.role in ("system", "developer"):
+                continue
+            if message.role == "tool":
+                content: Any = [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": message.tool_call_id,
+                        "content": message.content or "",
+                    }
+                ]
+                role = "user"
+            elif message.role == "assistant":
+                content = []
+                if message.content:
+                    content.append({"type": "text", "text": message.content})
+                content.extend(
+                    {
+                        "type": "tool_use",
+                        "id": call.id,
+                        "name": call.name,
+                        "input": json_arguments(call.arguments),
+                    }
+                    for call in message.tool_calls
+                )
+                role = "assistant"
+            else:
+                content = message.content or ""
+                role = "user"
+            if messages and messages[-1]["role"] == role and isinstance(content, list):
+                prior = messages[-1]["content"]
+                if isinstance(prior, list):
+                    prior.extend(content)
+                    continue
+            messages.append({"role": role, "content": content})
+        if not messages or messages[0]["role"] != "user":
+            raise InvalidRequestError("Anthropic messages require an initial user turn")
+        params: dict[str, Any] = {
+            "model": request.model,
+            "max_tokens": request.max_output_tokens or 4096,
+            "messages": messages,
+        }
+        if system:
+            params["system"] = system
+        if request.temperature is not None:
+            params["temperature"] = request.temperature
+        if request.tools:
+            params["tools"] = [
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": json_arguments(tool.parameters),
+                }
+                for tool in request.tools
+            ]
+        client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
+        try:
+            raw = await client.messages.create(**params)
+            text = "".join(block.text for block in raw.content if block.type == "text")
+            calls = tuple(
+                ToolCall(
+                    id=block.id, name=block.name, arguments=tool_arguments(block.input)
+                )
+                for block in raw.content
+                if block.type == "tool_use"
+            )
+            raw_usage = getattr(raw, "usage", None)
+            base_input = getattr(raw_usage, "input_tokens", None)
+            read = getattr(raw_usage, "cache_read_input_tokens", None)
+            created = getattr(raw_usage, "cache_creation_input_tokens", None)
+            total_input = (
+                base_input + read + created
+                if base_input is not None and read is not None and created is not None
+                else None
+            )
+            usage = Usage(
+                input_tokens=total_input,
+                output_tokens=getattr(raw_usage, "output_tokens", None),
+                cached_input_tokens=read,
+            )
+            return CompletionResponse(
+                message=Message(
+                    role="assistant", content=text or None, tool_calls=calls
+                ),
+                usage=usage,
+                finish_reason=getattr(raw, "stop_reason", None),
+                provider_model=getattr(raw, "model", None),
+                request_id=getattr(raw, "id", None),
+            )
+        except Exception as error:
+            if isinstance(error, GTAProviderError):
+                raise
+            raise translate_error(
+                error,
+                provider=request.provider,
+                model=request.model,
+                timeout_seconds=60.0,
+            ) from None
+        finally:
+            await client.close()
+
+    async def close(self) -> None:
+        """No retained client exists between calls."""

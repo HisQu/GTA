@@ -265,6 +265,14 @@ async with ChatAPIClient(model=selected_model, provider="kisski") as client:
 `prefer_live=False` betrifft nur deren Metadaten. Die Modellliste kann auch Modelle ohne Chat-Unterstützung enthalten; unbekannte Limits und Tool-Unterstützung bleiben `None`.
 Die Assistant-Fassade wählt keinen automatischen Gemini-Fallback mehr.
 
+## Stateless completion boundary
+
+The additive `gta.completion` API and its four API adapters are documented in
+[the completion guide](docs/completion.md). It includes an offline example,
+explicit credentials, retry/deadline ownership and the later local-runner boundary.
+The existing DMW/OPA/NER consumers require coordinated migration before changing
+their dependency pins.
+
 ### Migration auf 0.3
 
 Dies ist eine inkompatible API-Änderung. Projekte mit fest gepinnter GTA-Version

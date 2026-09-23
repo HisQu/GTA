@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gta"
-version = "0.3.0"
+version = "0.4.0a1"
 description = "GPT and Gemini API clients for Digital Humanities projects"
 authors = [{name = "rebecca", email = "rebecca.fendt@campus.lmu.de"}]
 readme = "README.md"
@@ -19,18 +19,21 @@ dependencies = [
     "backoff>=2.2.1",
     "python-dotenv>=1.0.1",
     "google-genai>=1.0.0",
+    "pydantic>=2.10,<3",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    "pytest-socket>=0.8,<1",
 ]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
 ]
 kisski = []
+anthropic = ["anthropic>=0.49,<1"]
 
 [project.urls]
 Repository = "https://gitlab.com/mephisto-jena/gta.git"
@@ -40,3 +43,9 @@ where = ["src"]
 
 [tool.setuptools.package-dir]
 "" = "src"
+
+[dependency-groups]
+quality = ["ruff>=0.15,<1", "mypy>=1.15,<3"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "RUF022"]

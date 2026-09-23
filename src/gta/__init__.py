@@ -9,7 +9,7 @@ from gta.capabilities import (
     list_available_models,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0a1"
 __all__ = [
     "ChatAPIClient",
     "AssistantAPIClient",
