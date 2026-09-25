@@ -1,25 +1,43 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
+from collections.abc import AsyncIterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, Optional, cast
 
 from dotenv import load_dotenv
 from google import genai
 from openai import AsyncOpenAI
 
+from gta.completion.errors import (
+    AuthenticationError,
+    GTAProviderError,
+    InvalidRequestError,
+    UnavailableError,
+)
+from gta.completion.providers._common import close_provider_client, translate_error
+from gta.completion.service import Credentials
 from gta.model_definitions import (
+    DEFAULT_KISSKI_BASE_URL,
     GOOGLE_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
     get_kisski_api_key,
     get_kisski_base_url,
-    resolve_model_api,
 )
+from gta.model_filter import is_text_generation_candidate
 
 CapabilitySource = Literal["live", "static", "unknown"]
-ProviderType = Literal["openai", "google", "kisski"]
+ProviderType = Literal["openai", "google", "kisski", "anthropic"]
+
+
+class _Unset:
+    pass
+
+
+_OMITTED = _Unset()
 
 
 @dataclass(slots=True)
@@ -90,6 +108,7 @@ _STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional
         "qwen3.6-27b": _KISSKI_256K,
         "qwen3.6-35b-a3b": _KISSKI_256K,
     },
+    "anthropic": {},
 }
 
 
@@ -109,15 +128,32 @@ def _to_model_capabilities(
     )
 
 
-async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
-    api_key = os.getenv(GOOGLE_API_KEY_ENV)
+def _provider(provider: str) -> ProviderType:
+    if provider not in ("openai", "google", "kisski", "anthropic"):
+        raise InvalidRequestError("Unsupported model provider")
+    return cast(ProviderType, provider)
+
+
+def _explicit_key(credentials: Credentials | None) -> str:
+    if credentials is None or not credentials.api_key or not credentials.api_key.strip():
+        raise AuthenticationError("API credential required")
+    return credentials.api_key
+
+
+async def _fetch_gemini_live_capabilities(
+    model_name: str, credentials: Credentials | None | _Unset = _OMITTED
+) -> Optional[ModelCapabilities]:
+    api_key = os.getenv(GOOGLE_API_KEY_ENV) if isinstance(credentials, _Unset) else _explicit_key(credentials)
     if not api_key:
         return None
 
     client = None
     try:
-        client = genai.Client(api_key=api_key)
-        model = await client.aio.models.get(model=model_name)
+        client = genai.Client(api_key=api_key, http_options=genai.types.HttpOptions(
+            timeout=60_000,
+            retry_options=genai.types.HttpRetryOptions(attempts=1),
+        ))
+        model = await asyncio.wait_for(client.aio.models.get(model=model_name), 60.0)
         return ModelCapabilities(
             model_name=model_name,
             provider="google",
@@ -127,14 +163,13 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
             supports_tools=None,
             source="live",
         )
-    except Exception:
+    except Exception as error:
+        if not isinstance(credentials, _Unset):
+            raise translate_error(error, provider="google", model=model_name, timeout_seconds=60.0) from None
         return None
     finally:
         if client is not None:
-            try:
-                await client.aio.aclose()
-            finally:
-                client.close()
+            await close_provider_client(client, google=True)
 
 
 def _static_model_capabilities(
@@ -160,15 +195,36 @@ def _unknown_model_capabilities(
     )
 
 
-async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
-    api_key = get_kisski_api_key()
+def get_static_model_capabilities(
+    model_name: str, *, provider: ProviderType
+) -> ModelCapabilities:
+    """Return GTA's provider-scoped metadata without I/O or a second cache."""
+    provider = _provider(provider)
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise InvalidRequestError("Model ID required")
+    return _static_model_capabilities(model_name, provider) or _unknown_model_capabilities(
+        model_name, provider
+    )
+
+
+async def _fetch_kisski_live_capabilities(
+    model_name: str, credentials: Credentials | None | _Unset = _OMITTED
+) -> Optional[ModelCapabilities]:
+    api_key = get_kisski_api_key() if isinstance(credentials, _Unset) else _explicit_key(credentials)
     if not api_key:
         return None
 
-    client = AsyncOpenAI(api_key=api_key, base_url=get_kisski_base_url(), max_retries=0)
+    if isinstance(credentials, _Unset):
+        base_url = get_kisski_base_url()
+    else:
+        assert credentials is not None  # _explicit_key already rejected it.
+        base_url = credentials.base_url or DEFAULT_KISSKI_BASE_URL
+    if not base_url:
+        raise InvalidRequestError("KISSKI base URL required")
+    client = None
     try:
-        models = await client.models.list()
-        ids = {m.id for m in models.data}
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=60.0)
+        ids = set(await asyncio.wait_for(_collect_model_ids(client.models.list()), 60.0))
         if model_name not in ids:
             return None
         # KISSKI confirms availability but does not expose limits. Fall back to
@@ -176,10 +232,13 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
         return _static_model_capabilities(model_name, "kisski") or _unknown_model_capabilities(
             model_name, "kisski", "live"
         )
-    except Exception:
+    except Exception as error:
+        if not isinstance(credentials, _Unset):
+            raise translate_error(error, provider="kisski", model=model_name, timeout_seconds=60.0) from None
         return None
     finally:
-        await client.close()
+        if client is not None:
+            await close_provider_client(client)
 
 
 async def get_model_capabilities(
@@ -187,35 +246,51 @@ async def get_model_capabilities(
     *,
     provider: ProviderType,
     prefer_live: bool = True,
+    credentials: Credentials | None | _Unset = _OMITTED,
 ) -> ModelCapabilities:
-    resolved_model_name, provider = resolve_model_api(model_name, provider)
+    provider = _provider(provider)
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise InvalidRequestError("Model ID required")
+    resolved_model_name = model_name
 
     if provider == "google" and prefer_live:
-        live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
+        if isinstance(credentials, _Unset):
+            live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
+        else:
+            live_caps = await _fetch_gemini_live_capabilities(resolved_model_name, credentials)
         if live_caps:
             return live_caps
 
     if provider == "kisski" and prefer_live:
-        live_caps = await _fetch_kisski_live_capabilities(resolved_model_name)
+        if isinstance(credentials, _Unset):
+            live_caps = await _fetch_kisski_live_capabilities(resolved_model_name)
+        else:
+            live_caps = await _fetch_kisski_live_capabilities(resolved_model_name, credentials)
         if live_caps:
             return live_caps
 
-    static_caps = _static_model_capabilities(resolved_model_name, provider)
-    if static_caps is not None:
-        return static_caps
-
-    return _unknown_model_capabilities(resolved_model_name, provider)
+    return get_static_model_capabilities(resolved_model_name, provider=provider)
 
 
 async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
     max_concurrency: int = 8,
+    credentials_by_provider: Mapping[ProviderType, Credentials] | _Unset = _OMITTED,
+    text_generation_only: bool = False,
 ) -> list[ModelCapabilities]:
     """Return listed models' capabilities with bounded Google metadata requests."""
     if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
-    available = await list_available_models()
+    explicit_credentials = None if isinstance(credentials_by_provider, _Unset) else credentials_by_provider
+    available = (
+        await list_available_models(text_generation_only=text_generation_only)
+        if explicit_credentials is None
+        else await list_available_models(
+            credentials_by_provider=explicit_credentials,
+            text_generation_only=text_generation_only,
+        )
+    )
     entries = [(provider, model) for provider, models in available.items() for model in models]
     results: list[ModelCapabilities | None] = [None] * len(entries)
     google_live: list[tuple[int, str]] = []
@@ -233,59 +308,170 @@ async def list_registered_model_capabilities(
 
     for offset in range(0, len(google_live), max_concurrency):
         batch = google_live[offset:offset + max_concurrency]
-        capabilities = await asyncio.gather(*(
-            get_model_capabilities(model, provider="google", prefer_live=True)
-            for _, model in batch
-        ))
+        if explicit_credentials is None:
+            lookups = [
+                get_model_capabilities(model, provider="google", prefer_live=True)
+                for _, model in batch
+            ]
+        else:
+            lookups = [
+                get_model_capabilities(
+                    model, provider="google", prefer_live=True,
+                    credentials=explicit_credentials["google"],
+                )
+                for _, model in batch
+            ]
+        capabilities = await asyncio.gather(*lookups)
         for (index, _), capability in zip(batch, capabilities):
             results[index] = capability
     return [capability for capability in results if capability is not None]
 
 
-async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
+async def _list_models(
+    provider: ProviderType, key: str, *, base_url: str | None = None,
+    explicit: bool = False, text_generation_only: bool = False,
+) -> list[str]:
+    """One provider listing path; explicit calls sanitize SDK failures."""
+    try:
+        return await asyncio.wait_for(
+            _raw_list_models(
+                provider, key, base_url=base_url,
+                text_generation_only=text_generation_only,
+            ),
+            timeout=60.0,
+        )
+    except Exception as error:
+        if not explicit:
+            raise
+        if isinstance(error, GTAProviderError):
+            raise
+        raise translate_error(error, provider=provider, model="", timeout_seconds=60.0) from None
+
+
+async def _raw_list_models(
+    provider: ProviderType, key: str, *, base_url: str | None,
+    text_generation_only: bool,
+) -> list[str]:
+    if provider in ("openai", "kisski"):
+        client = None
+        try:
+            client = (
+                AsyncOpenAI(api_key=key, base_url=base_url, max_retries=0, timeout=60.0)
+                if provider == "kisski"
+                else AsyncOpenAI(api_key=key, max_retries=0, timeout=60.0)
+            )
+            ids = await _collect_model_ids(client.models.list())
+            return (
+                [model for model in ids if is_text_generation_candidate(model, provider)]
+                if text_generation_only else ids
+            )
+        finally:
+            if client is not None:
+                await close_provider_client(client)
+    if provider == "google":
+        google_client = None
+        try:
+            google_client = genai.Client(api_key=key, http_options=genai.types.HttpOptions(
+                timeout=60_000,
+                retry_options=genai.types.HttpRetryOptions(attempts=1),
+            ))
+            pager = await google_client.aio.models.list()
+            google_ids: set[str] = set()
+            async for item in pager:
+                if item.name:
+                    model_id = str(item.name)
+                    if text_generation_only:
+                        actions = getattr(item, "supported_actions", None)
+                        if not isinstance(actions, (list, tuple, set, frozenset)):
+                            actions = getattr(item, "supported_generation_methods", None)
+                        if not isinstance(actions, (list, tuple, set, frozenset)):
+                            actions = None
+                        if not is_text_generation_candidate(
+                            model_id, provider, supported_actions=actions,
+                        ):
+                            continue
+                    google_ids.add(model_id)
+            return sorted(google_ids)
+        finally:
+            if google_client is not None:
+                await close_provider_client(google_client, google=True)
+    try:
+        sdk = importlib.import_module("anthropic")
+    except ImportError as error:
+        raise UnavailableError("Install the optional Anthropic SDK for model discovery") from error
+    client = None
+    try:
+        client = sdk.AsyncAnthropic(api_key=key, max_retries=0, timeout=60.0)
+        ids = await _collect_model_ids(client.models.list())
+        return (
+            [model for model in ids if is_text_generation_candidate(model, provider)]
+            if text_generation_only else ids
+        )
+    finally:
+        if client is not None:
+            await close_provider_client(client)
+
+
+async def _collect_model_ids(listing: AsyncIterable[object]) -> list[str]:
+    """Consume every page through the SDK async paginator."""
+    ids: set[str] = set()
+    async for item in listing:
+        model_id = getattr(item, "id", None)
+        if model_id:
+            ids.add(str(model_id))
+    return sorted(ids)
+
+
+async def list_available_models(
+    provider: Optional[ProviderType] = None,
+    *,
+    credentials_by_provider: Mapping[ProviderType, Credentials] | _Unset = _OMITTED,
+    text_generation_only: bool = False,
+) -> dict[ProviderType, list[str]]:
     """
     Lists model IDs available to the current API keys.
+
+    The opt-in filter removes known non-text/specialist model families. An
+    unknown ID remains a candidate, not a guarantee of endpoint compatibility.
     """
+    if not isinstance(credentials_by_provider, _Unset):
+        if not isinstance(credentials_by_provider, Mapping):
+            raise InvalidRequestError("Provider credentials must be a mapping")
+        selected = [_provider(provider)] if provider is not None else [
+            _provider(name) for name in credentials_by_provider
+        ]
+        explicit_result: dict[ProviderType, list[str]] = {name: [] for name in selected}
+        for name in selected:
+            if name not in credentials_by_provider:
+                raise AuthenticationError("API credential required")
+            credentials = credentials_by_provider[name]
+            key = _explicit_key(credentials)
+            explicit_result[name] = await _list_models(
+                name, key, base_url=credentials.base_url or DEFAULT_KISSKI_BASE_URL,
+                explicit=True, text_generation_only=text_generation_only,
+            )
+        return explicit_result
+
     providers: list[ProviderType]
     if provider is not None:
-        resolve_model_api("", provider)
+        _provider(provider)
         providers = [provider]
     else:
         providers = ["openai", "google", "kisski"]
 
     result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
 
-    if "openai" in providers:
-        openai_key = os.getenv(OPENAI_API_KEY_ENV)
-        if openai_key:
-            client = AsyncOpenAI(api_key=openai_key)
-            try:
-                models = await client.models.list()
-                result["openai"] = sorted({m.id for m in models.data})
-            finally:
-                await client.close()
-
-    if "google" in providers:
-        google_key = os.getenv(GOOGLE_API_KEY_ENV)
-        if google_key:
-            def _list_google_models() -> list[str]:
-                client = genai.Client(api_key=google_key)
-                try:
-                    return sorted({model.name for model in client.models.list()})
-                finally:
-                    client.close()
-
-            result["google"] = await asyncio.to_thread(_list_google_models)
-
-    if "kisski" in providers:
-        kisski_key = get_kisski_api_key()
-        if kisski_key:
-            client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
-            try:
-                models = await client.models.list()
-                result["kisski"] = sorted({m.id for m in models.data})
-            finally:
-                await client.close()
+    for name in providers:
+        legacy_key = (
+            os.getenv(OPENAI_API_KEY_ENV) if name == "openai" else
+            os.getenv(GOOGLE_API_KEY_ENV) if name == "google" else
+            get_kisski_api_key() if name == "kisski" else None
+        )
+        if legacy_key:
+            result[name] = await _list_models(
+                name, legacy_key, base_url=get_kisski_base_url() if name == "kisski" else None,
+                text_generation_only=text_generation_only,
+            )
 
     return result
 

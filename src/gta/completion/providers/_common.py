@@ -1,0 +1,155 @@
+"""Small shared validation and error translation for API adapters."""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, cast
+
+from pydantic import JsonValue
+
+from ..errors import (
+    AuthenticationError,
+    ContextTooLongError,
+    GTAProviderError,
+    InvalidRequestError,
+    ProviderCleanupError,
+    ProviderRequestTimeoutError,
+    RateLimitedError,
+    UnavailableError,
+)
+from ..models import CompletionRequest
+from ..service import Credentials
+
+
+async def close_provider_client(client: Any, *, google: bool = False) -> None:
+    """Close one scoped SDK client without changing the call's primary outcome."""
+    primary_error = sys.exc_info()[0] is not None
+    cleanup_error: Exception | None = None
+    if google:
+        try:
+            await client.aio.aclose()
+        except Exception as error:
+            cleanup_error = error
+        finally:
+            try:
+                client.close()
+            except Exception as error:
+                cleanup_error = error
+    else:
+        try:
+            await client.close()
+        except Exception as error:
+            cleanup_error = error
+    if cleanup_error is not None and not primary_error:
+        raise ProviderCleanupError("Provider client cleanup failed") from None
+
+
+def require_api(
+    request: CompletionRequest,
+    credentials: Credentials | None,
+    provider: str,
+    *,
+    native_tools: bool,
+) -> str:
+    if request.provider != provider or request.connection_mode != "api":
+        raise InvalidRequestError(
+            "Adapter requires its explicit provider and API connection mode"
+        )
+    if (
+        credentials is None
+        or not credentials.api_key
+        or not credentials.api_key.strip()
+    ):
+        raise AuthenticationError("API credential required")
+    if request.tools and not native_tools:
+        raise InvalidRequestError("Native tools are not verified for this model")
+    return credentials.api_key
+
+
+def tool_arguments(value: Any) -> dict[str, JsonValue]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            raise InvalidRequestError(
+                "Provider returned malformed tool arguments"
+            ) from None
+    if not isinstance(value, Mapping):
+        raise InvalidRequestError("Provider returned non-object tool arguments")
+    # ToolCall validates JSON safety, including nested values, at construction.
+    return cast(dict[str, JsonValue], dict(value))
+
+
+def tool_result_name(request: CompletionRequest, call_id: str) -> str:
+    for message in reversed(request.messages):
+        for call in message.tool_calls:
+            if call.id == call_id:
+                return call.name
+    raise InvalidRequestError("Tool response has no matching prior call")
+
+
+def json_arguments(value: Mapping[str, Any]) -> dict[str, Any]:
+    # Contract models have already validated JSON safety.
+    return cast(dict[str, Any], json.loads(json.dumps(dict(value))))
+
+
+def retry_after(error: Exception) -> float | None:
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", {}) or {}
+    raw: object = headers.get("retry-after") or headers.get("Retry-After")
+    try:
+        seconds = float(raw) if isinstance(raw, (str, int, float)) else None
+        if seconds is None:
+            return None
+        return max(0.0, seconds) if math.isfinite(seconds) else None
+    except (ValueError, TypeError):
+        if not isinstance(raw, str):
+            return None
+        try:
+            deadline = parsedate_to_datetime(raw)
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            return max(0.0, (deadline - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, IndexError, OverflowError):
+            return None
+
+
+def translate_error(
+    error: Exception, *, provider: str, model: str, timeout_seconds: float
+) -> GTAProviderError:
+    """Do not include SDK messages: they may echo request or credential data."""
+    raw_status: object = getattr(error, "status_code", None) or getattr(
+        error, "code", None
+    )
+    try:
+        status = int(raw_status) if isinstance(raw_status, (str, int)) else None
+    except (ValueError, TypeError):
+        status = None
+    name = type(error).__name__.lower()
+    if status in (401, 403) or "authentication" in name or "permission" in name:
+        return AuthenticationError("Provider authentication failed")
+    if status == 429 or "ratelimit" in name or "resourceexhausted" in name:
+        return RateLimitedError(
+            "Provider rate limit reached", retry_after=retry_after(error)
+        )
+    if status == 408 or "timeout" in name:
+        return ProviderRequestTimeoutError(
+            provider=provider, model=model, timeout_seconds=timeout_seconds
+        )
+    if status in (409, 500, 502, 503, 504) or "connection" in name:
+        return UnavailableError("Provider temporarily unavailable")
+    if status in (400, 404, 413, 422) or "badrequest" in name or "notfound" in name:
+        body = getattr(error, "body", None)
+        code = body.get("code") if isinstance(body, Mapping) else None
+        if status == 413 or code in (
+            "context_length_exceeded",
+            "context_window_exceeded",
+        ):
+            return ContextTooLongError("Provider context limit exceeded")
+        return InvalidRequestError("Provider rejected request")
+    return InvalidRequestError("Provider response could not be processed")

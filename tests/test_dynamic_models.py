@@ -1,20 +1,30 @@
-import os
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from gta import AssistantAPIClient, ChatAPIClient
-from gta.capabilities import ModelCapabilities, get_model_capabilities, list_available_models, list_registered_model_capabilities
+from gta.capabilities import (
+    ModelCapabilities,
+    get_model_capabilities,
+    list_available_models,
+    list_registered_model_capabilities,
+)
+
+
+def async_models(items):
+    async def generate():
+        for item in items:
+            yield item
+    return generate()
 
 
 class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
     async def test_listed_kisski_model_reaches_chat_and_assistant_requests(self):
         model = "new-vendor/model-not-in-static-metadata"
         sdk = MagicMock()
-        sdk.models.list = AsyncMock(
-            return_value=SimpleNamespace(data=[SimpleNamespace(id=model)])
-        )
+        sdk.models.list.return_value = async_models([SimpleNamespace(id=model)])
         sdk.chat.completions.create = AsyncMock(return_value=SimpleNamespace(
             id="response-1", model=model,
             choices=[SimpleNamespace(message=SimpleNamespace(content="hello"))],
@@ -77,7 +87,7 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
     async def test_new_kisski_model_has_unknown_tool_support_when_listed_live(self):
         model = "new-kisski-model"
         sdk = MagicMock()
-        sdk.models.list = AsyncMock(return_value=SimpleNamespace(data=[SimpleNamespace(id=model)]))
+        sdk.models.list.return_value = async_models([SimpleNamespace(id=model)])
         sdk.close = AsyncMock()
         with (
             patch("gta.capabilities.get_kisski_api_key", return_value="test-key"),
@@ -91,18 +101,18 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
 
     async def test_capability_listing_reuses_one_kisski_availability_snapshot(self):
         sdk = MagicMock()
-        sdk.models.list = AsyncMock(return_value=SimpleNamespace(data=[
+        sdk.models.list.return_value = async_models([
             SimpleNamespace(id="qwen3.6-35b-a3b"),
             SimpleNamespace(id="future-one"),
             SimpleNamespace(id="future-two"),
-        ]))
+        ])
         sdk.close = AsyncMock()
         with (
             patch.dict(os.environ, {"KISSKI_API_KEY": "test-key"}, clear=True),
             patch("gta.capabilities.AsyncOpenAI", return_value=sdk),
         ):
             caps = await list_registered_model_capabilities(prefer_live=True)
-        sdk.models.list.assert_awaited_once()
+        sdk.models.list.assert_called_once()
         sdk.close.assert_awaited_once()
         by_name = {cap.model_name: cap for cap in caps}
         self.assertEqual(by_name["qwen3.6-35b-a3b"].source, "static")

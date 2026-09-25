@@ -4,12 +4,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-
 project_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(project_root / "src"))
 
 from gta.capabilities import get_model_capabilities, list_available_models  # noqa: E402
 from gta.model_definitions import resolve_model_api  # noqa: E402
+
+
+def _async_models(items):
+    async def generate():
+        for item in items:
+            yield item
+    return generate()
 
 
 class TestRawModelResolution(unittest.TestCase):
@@ -71,7 +77,8 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_model_skip.supported_generation_methods = ["embedContent"]
 
         fake_client = MagicMock()
-        fake_client.models.list.return_value = [fake_model_good, fake_model_skip]
+        fake_client.aio.models.list = AsyncMock(return_value=_async_models([fake_model_good, fake_model_skip]))
+        fake_client.aio.aclose = AsyncMock()
 
         with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
             "gta.capabilities.genai.Client", return_value=fake_client
@@ -83,7 +90,8 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
 
     async def test_google_listing_closes_client_after_sdk_error(self) -> None:
         fake_client = MagicMock()
-        fake_client.models.list.side_effect = RuntimeError("SDK error")
+        fake_client.aio.models.list = AsyncMock(side_effect=RuntimeError("SDK error"))
+        fake_client.aio.aclose = AsyncMock()
         with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
             "gta.capabilities.genai.Client", return_value=fake_client
         ):
@@ -101,7 +109,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ]
 
         fake_openai_client = MagicMock()
-        fake_openai_client.models.list = AsyncMock(return_value=fake_list_response)
+        fake_openai_client.models.list.return_value = _async_models(fake_list_response.data)
         fake_openai_client.close = AsyncMock()
 
         with patch.dict(os.environ, {"OPENAI_API_KEY": "x"}, clear=False), patch(
@@ -162,7 +170,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         fake_list_response = MagicMock()
         fake_list_response.data = [MagicMock(id="qwen3.5-397b-a17b")]
         fake_kisski_client = MagicMock()
-        fake_kisski_client.models.list = AsyncMock(return_value=fake_list_response)
+        fake_kisski_client.models.list.return_value = _async_models(fake_list_response.data)
         fake_kisski_client.close = AsyncMock()
 
         with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
@@ -184,7 +192,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ]
 
         fake_kisski_client = MagicMock()
-        fake_kisski_client.models.list = AsyncMock(return_value=fake_list_response)
+        fake_kisski_client.models.list.return_value = _async_models(fake_list_response.data)
         fake_kisski_client.close = AsyncMock()
 
         with patch.dict(os.environ, {"KISSKI_API_KEY": "x"}, clear=False), patch(
