@@ -29,7 +29,7 @@ jobs:
       - name: Install locked dependencies
         run: |
           python -m pip install uv==0.9.17
-          uv sync --frozen --extra test --extra anthropic --group quality --python python
+          uv sync --frozen --extra test --extra anthropic --extra local --group quality --python python
 
       - name: Offline behavioral tests and stdlib guard
         run: uv run --no-sync python -m pytest -q
@@ -39,6 +39,7 @@ jobs:
           src/gta/model_filter.py tests/test_text_generation_filter.py
           tests/test_completion_contract.py tests/test_completion_service.py
           tests/test_completion_tools.py tests/test_completion_providers.py
-          tests/test_completion_review.py tests/test_explicit_catalog.py tests/conftest.py
+          tests/test_completion_review.py tests/test_completion_local_probe.py
+          tests/test_completion_claude_local.py tests/test_explicit_catalog.py tests/conftest.py
       - name: Completion types
         run: uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion src/gta/capabilities.py src/gta/model_filter.py

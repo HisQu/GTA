@@ -44,9 +44,9 @@ must test their complete dependency graph before changing a GTA pin.
 - DMW owns the full transcript, project/actor authorization, tool execution,
   review/acceptance, selected connection and persistence. Installation versus
   personal billing is DMW policy, not a separate GTA transport.
-- A later local runner owns device pairing and dispatch transport. Provider-owned
-  sign-in and session files remain local. `connection_mode="local"` is representable
-  now but the API adapters reject it; there is no implemented CLI adapter yet.
+- A local runner owns device pairing and dispatch transport. Provider-owned
+  sign-in and session files remain local. API adapters reject
+  `connection_mode="local"`; the separate Claude Code adapter supports it.
 
 ## Example without network access
 
@@ -80,6 +80,34 @@ Anthropic use their official asynchronous SDKs. Each call owns and closes its SD
 client, including cancellation paths; clients are not cached by API key. SDK
 retries are disabled, and the service is the only immediate retry owner.
 
+## Local Claude Code transport
+
+Install the optional `gta[local]` extra, which pins
+`claude-agent-sdk==0.2.159`. `gta.completion.local` exports `probe_local_cli`,
+`probe_local_providers`, `probe_claude_capability`, and `ClaudeLocalAdapter`.
+The adapter invokes the user's stock Claude Code executable with their
+existing Claude.ai sign-in. It neither reads tokens nor signs in. The capability
+probe starts the SDK without a prompt and reports exact model identifiers and
+labels from Claude Code. A model catalogue does not establish quota or plan
+eligibility.
+
+Local requests use `provider="anthropic"`, `connection_mode="local"`, and an
+SDK-advertised model identifier. The adapter passes the full transcript, with
+system and developer messages in the SDK system prompt. It disables local
+tools, MCP, hooks, plugins, project settings, and session persistence, denies
+all tool permissions, checks the runtime init roster for zero tools and MCP
+servers, and permits one model turn. Temperature and tool execution are
+unsupported. `max_output_tokens`, when supplied, sets Claude Code's official
+output-token environment setting. An inherited provider API key or backend
+override fails closed so local execution cannot silently use API billing.
+Cancellation disconnects the SDK process; interrupted or ambiguous attempts
+have unknown usage and are not automatically retried.
+
+Codex and Gemini CLI have read-only installation/auth probes only; no local
+completion adapter is enabled for them. Anthropic's terms for third-party
+subscription integrations remain a separate release decision; this technical
+adapter does not claim product approval.
+
 ## Contract and policy
 
 `CompletionRequest`/`CompletionResponse` use strict Pydantic validation and wire
@@ -102,7 +130,7 @@ need a separate coordination policy. `RetryPolicy` configures attempts, total
 deadline and backoff. The deadline covers the concurrency queue, calls, retries
 and the one allowed emulation correction. Provider `Retry-After` is never shortened;
 an excessive wait returns the typed rate-limit failure for DMW to reschedule.
-SDK transport waits are capped at 60 seconds; the service may impose a shorter
+API SDK transport waits are capped at 60 seconds; the service may impose a shorter
 overall deadline. Cancellation propagates as `asyncio.CancelledError`.
 
 Native tools require an explicit `native_tools=True` adapter configuration after
@@ -137,5 +165,6 @@ evidence for every enabled provider/model/tool mode before production cutover.
 
 DMW, OPA and NER still have legacy aliases and calls without an explicit provider.
 Migrate those pinned consumers together; do not update only GTA inside a running
-DMW environment. Connections, local sign-in, pairing, installers, sessions and
-provider batch APIs remain separate delivery steps.
+DMW environment. Connections, pairing, installers, sessions and provider batch
+APIs remain separate delivery steps. The local Claude adapter does not make DMW
+dispatch or deployed pairing available by itself.

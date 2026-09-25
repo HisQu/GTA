@@ -34,6 +34,9 @@ dev = [
 ]
 kisski = []
 anthropic = ["anthropic>=0.49,<1"]
+local = [
+    "claude-agent-sdk==0.2.159",
+]
 
 [project.urls]
 Repository = "https://gitlab.com/mephisto-jena/gta.git"
