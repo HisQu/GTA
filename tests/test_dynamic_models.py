@@ -1,5 +1,7 @@
 import os
 import asyncio
+import tempfile
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -65,10 +67,10 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
                 "kisski": [{"name": "new-model", "capabilities": {}}],
             }
             caps = await list_registered_model_capabilities(prefer_live=False)
-        self.assertEqual([(c.model_name, c.provider) for c in caps], [
+        self.assertEqual([(c.model_name, c.provider) for c in caps.models], [
             ("new-model", "openai"), ("new-model", "kisski")
         ])
-        self.assertEqual([c.source for c in caps], ["unknown", "live"])
+        self.assertEqual([c.source for c in caps.models], ["unknown", "live"])
 
     async def test_static_capabilities_do_not_cross_provider_boundary(self):
         openai = await get_model_capabilities("gpt-4o", provider="openai", prefer_live=False)
@@ -108,7 +110,7 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
             caps = await list_registered_model_capabilities(prefer_live=True)
         sdk.models.list.assert_awaited_once()
         sdk.close.assert_awaited_once()
-        by_name = {cap.model_name: cap for cap in caps}
+        by_name = {cap.model_name: cap for cap in caps.models}
         self.assertEqual(by_name["qwen3.6-35b-a3b"].source, "static")
         for model in ("future-one", "future-two"):
             self.assertEqual(by_name[model].source, "live")
@@ -139,8 +141,12 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
                 "google": [{"name": model, "capabilities": {}} for model in models],
                 "kisski": [],
             }
-            caps = await list_registered_model_capabilities(max_concurrency=3)
-        self.assertEqual([cap.model_name for cap in caps], models)
+            with tempfile.TemporaryDirectory() as directory:
+                caps = await list_registered_model_capabilities(
+                    max_concurrency=3,
+                    cache_path=Path(directory) / "model_capabilities.json",
+                )
+        self.assertEqual([cap.model_name for cap in caps.models], models)
         self.assertEqual(peak, 3)
         self.assertEqual(active, 0)
 

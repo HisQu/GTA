@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from dotenv import load_dotenv
 from google import genai
@@ -36,6 +38,21 @@ class ModelCapabilities:
     supports_image_generation: bool | None = None
     supports_audio: bool | None = None
     gta_supported: bool | None = None
+
+
+@dataclass(slots=True)
+class RegisteredModelCapabilities:
+    """Capability results plus non-fatal provider/cache errors."""
+
+    models: list[ModelCapabilities]
+    errors: list[dict[str, str]]
+    complete: bool
+
+
+_DEFAULT_CAPABILITY_CACHE_PATH = Path(".gta") / "model_capabilities.json"
+_DYNAMIC_ALIAS_CACHE_TTL = timedelta(hours=24)
+# When the serialized ModelCapabilities schema changes, add a cache version and
+# migrate or discard old entries here instead of failing every cached model.
 
 
 _NON_CHAT_MODEL_FRAGMENTS = (
@@ -169,8 +186,6 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
             supports_audio=supports_audio,
             gta_supported=gta_supported,
         )
-    except Exception:
-        return None
     finally:
         if client is not None:
             try:
@@ -238,7 +253,10 @@ async def get_model_capabilities(
     resolved_model_name, provider = resolve_model_api(model_name, provider)
 
     if provider == "google" and prefer_live:
-        live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
+        try:
+            live_caps = await _fetch_gemini_live_capabilities(resolved_model_name)
+        except Exception:
+            live_caps = None
         if live_caps:
             return live_caps
 
@@ -254,42 +272,123 @@ async def get_model_capabilities(
     return _unknown_model_capabilities(resolved_model_name, provider)
 
 
+def _load_capability_cache(path: Path, errors: list[dict[str, str]]) -> dict[str, dict[str, Any]]:
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("models", {})
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append({"provider": "cache", "operation": "read", "error_type": type(exc).__name__, "message": str(exc)})
+        return {}
+
+
+def _cache_is_fresh(model_name: str, entry: dict[str, Any]) -> bool:
+    # Extend this rule if a provider introduces further moving aliases. Fixed,
+    # versioned IDs deliberately have no TTL because their capabilities should
+    # not change after publication.
+    if not model_name.lower().endswith("-latest"):
+        return True
+    try:
+        fetched_at = datetime.fromisoformat(entry["fetched_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return datetime.now(timezone.utc) - fetched_at < _DYNAMIC_ALIAS_CACHE_TTL
+
+
+def _write_capability_cache(path: Path, cache: dict[str, dict[str, Any]], errors: list[dict[str, str]]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"models": cache}, indent=2), encoding="utf-8")
+    except OSError as exc:
+        errors.append({"provider": "cache", "operation": "write", "error_type": type(exc).__name__, "message": str(exc)})
+
+
 async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
     max_concurrency: int = 8,
-) -> list[ModelCapabilities]:
-    """Return listed models' capabilities with bounded Google metadata requests."""
+    cache_path: Path | None = None,
+) -> RegisteredModelCapabilities:
+    """Return cached capabilities, refreshing only new models and stale aliases.
+
+    Provider failures are retried by the provider SDK where supported. After a
+    final failure, cached/static data is returned where possible and the error
+    is included in ``errors`` instead of silently returning an empty list.
+    """
     if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
-    available = await list_available_models()
-    entries = [(provider, model) for provider, models in available.items() for model in models]
-    results: list[ModelCapabilities | None] = [None] * len(entries)
-    google_live: list[tuple[int, str]] = []
-    for index, (provider, model) in enumerate(entries):
-        if provider == "kisski":
-            # The listing has already confirmed availability; another /models
-            # request per model would duplicate the same provider call.
-            results[index] = _static_model_capabilities(model, "kisski") or _unknown_model_capabilities(
-                model, "kisski", "live"
+    errors: list[dict[str, str]] = []
+    cache = _load_capability_cache(cache_path or _DEFAULT_CAPABILITY_CACHE_PATH, errors)
+    entries: list[tuple[ProviderType, str]] = []
+    for current_provider in ("openai", "google", "kisski"):
+        try:
+            available = await list_available_models(provider=current_provider)
+            entries.extend(
+                (
+                    current_provider,
+                    model["name"] if isinstance(model, dict) else model,
+                )
+                for model in available[current_provider]
             )
-        elif provider == "google" and prefer_live:
-            google_live.append((index, model))
-        else:
-            results[index] = await get_model_capabilities(model, provider=provider, prefer_live=False)
+        except Exception as exc:
+            # Keep processing the remaining providers. Consumers receive this
+            # failure in ``errors`` and can still show cached/other results.
+            errors.append({"provider": current_provider, "operation": "list_models", "error_type": type(exc).__name__, "message": str(exc)})
 
-    for offset in range(0, len(google_live), max_concurrency):
-        batch = google_live[offset:offset + max_concurrency]
-        capabilities = await asyncio.gather(*(
-            get_model_capabilities(model, provider="google", prefer_live=True)
-            for _, model in batch
-        ))
-        for (index, _), capability in zip(batch, capabilities):
+    results: list[ModelCapabilities | None] = [None] * len(entries)
+    google_pending: list[tuple[int, str]] = []
+    for index, (current_provider, model_name) in enumerate(entries):
+        key = f"{current_provider}:{model_name}"
+        cached = cache.get(key)
+        if cached and (not prefer_live or _cache_is_fresh(model_name, cached)):
+            try:
+                results[index] = ModelCapabilities(**cached["capabilities"])
+                continue
+            except (KeyError, TypeError):
+                errors.append({"provider": current_provider, "operation": "read_cache", "error_type": "InvalidCacheEntry", "message": model_name})
+        if current_provider == "google" and prefer_live:
+            # New Google IDs and expired aliases are the only models that need
+            # a live capability request. This keeps repeated UI loads fast.
+            google_pending.append((index, model_name))
+            continue
+        try:
+            if current_provider == "kisski":
+                # The preceding provider listing already confirmed availability;
+                # do not issue one additional /models request per model.
+                capability = _static_model_capabilities(model_name, "kisski") or _unknown_model_capabilities(
+                    model_name, "kisski", "live"
+                )
+            else:
+                capability = await get_model_capabilities(model_name, provider=current_provider, prefer_live=False)
+        except Exception as exc:
+            errors.append({"provider": current_provider, "operation": "fetch_capabilities", "error_type": type(exc).__name__, "message": str(exc)})
+            capability = _static_model_capabilities(model_name, current_provider) or _unknown_model_capabilities(model_name, current_provider)
+        results[index] = capability
+        cache[key] = {"fetched_at": datetime.now(timezone.utc).isoformat(), "capabilities": asdict(capability)}
+
+    for offset in range(0, len(google_pending), max_concurrency):
+        # Preserve bounded fan-out: raising this limit can hit provider quotas;
+        # lowering it trades response time for gentler provider usage.
+        batch = google_pending[offset:offset + max_concurrency]
+        fetched = await asyncio.gather(
+            *(_fetch_gemini_live_capabilities(model_name) for _, model_name in batch),
+            return_exceptions=True,
+        )
+        for (index, model_name), fetched_capability in zip(batch, fetched):
+            if isinstance(fetched_capability, Exception) or fetched_capability is None:
+                exc = fetched_capability if isinstance(fetched_capability, Exception) else RuntimeError("No live capability response")
+                errors.append({"provider": "google", "operation": "fetch_capabilities", "error_type": type(exc).__name__, "message": str(exc)})
+                capability = _static_model_capabilities(model_name, "google") or _unknown_model_capabilities(model_name, "google")
+            else:
+                capability = fetched_capability
             results[index] = capability
-    return [capability for capability in results if capability is not None]
+            cache[f"google:{model_name}"] = {"fetched_at": datetime.now(timezone.utc).isoformat(), "capabilities": asdict(capability)}
+
+    _write_capability_cache(cache_path or _DEFAULT_CAPABILITY_CACHE_PATH, cache, errors)
+    return RegisteredModelCapabilities(models=[capability for capability in results if capability is not None], errors=errors, complete=not errors)
 
 
-async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
+async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[dict[str, Any]]]:
     """
     Lists model IDs available to the current API keys.
     """
@@ -302,7 +401,50 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
 
     result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
 
-    return result
+    if "openai" in providers:
+        openai_key = os.getenv(OPENAI_API_KEY_ENV)
+        if openai_key:
+            client = AsyncOpenAI(api_key=openai_key)
+            try:
+                models = await client.models.list()
+                result["openai"] = sorted({model.id for model in models.data})
+            finally:
+                await client.close()
+
+    if "google" in providers:
+        google_key = os.getenv(GOOGLE_API_KEY_ENV)
+        if google_key:
+            def _list_google_models() -> list[str]:
+                client = genai.Client(api_key=google_key)
+                try:
+                    return sorted({model.name for model in client.models.list()})
+                finally:
+                    client.close()
+
+            result["google"] = await asyncio.to_thread(_list_google_models)
+
+    if "kisski" in providers:
+        kisski_key = get_kisski_api_key()
+        if kisski_key:
+            client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
+            try:
+                models = await client.models.list()
+                result["kisski"] = sorted({model.id for model in models.data})
+            finally:
+                await client.close()
+
+    # Keep every provider model visible. The nested capability record lets a
+    # caller decide what belongs in a Chat, Assistant, or admin UI.
+    records: dict[ProviderType, list[dict[str, Any]]] = {"openai": [], "google": [], "kisski": []}
+    for current_provider, model_ids in result.items():
+        for model_name in model_ids:
+            capability_data = asdict(
+                await get_model_capabilities(model_name, provider=current_provider, prefer_live=False)
+            )
+            capability_data.pop("model_name")
+            capability_data.pop("provider")
+            records[current_provider].append({"name": model_name, "capabilities": capability_data})
+    return records
 
 # This function was genereated by codex. It can be used to list all available models 
 # and their capabilities for each provider. It fetches the model IDs from the OpenAI, 
@@ -320,28 +462,8 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
 async def list_available_model_details(
     provider: Optional[ProviderType] = None,
 ) -> dict[ProviderType, list[dict[str, Any]]]:
-    available = await list_available_models(provider=provider)
-
-    result: dict[ProviderType, list[dict[str, Any]]] = {
-        "openai": [],
-        "google": [],
-        "kisski": [],
-    }
-
-    for current_provider, model_ids in available.items():
-        for model_id in model_ids:
-            capabilities = await get_model_capabilities(
-                model_id,
-                provider=current_provider,
-                prefer_live=False,
-            )
-
-            result[current_provider].append({
-                "name": model_id,
-                "capabilities": asdict(capabilities),
-            })
-
-    return result
+    """Backward-compatible alias for the detailed model listing."""
+    return await list_available_models(provider=provider)
 
 
 async def _print_available_models() -> None:

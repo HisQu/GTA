@@ -20,6 +20,7 @@ from gta.model_definitions import (
 )
 from gta.capabilities import (
     ModelCapabilities,
+    RegisteredModelCapabilities,
     get_model_capabilities as _get_model_capabilities,
     list_registered_model_capabilities as _list_registered_model_capabilities,
     list_available_models as _list_available_models,
@@ -378,7 +379,7 @@ class AssistantAPIClient:
         self,
         *,
         prefer_live: bool = True,
-    ) -> list[ModelCapabilities]:
+    ) -> RegisteredModelCapabilities:
         return await _list_registered_model_capabilities(prefer_live=prefer_live)
 
     async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:

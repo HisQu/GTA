@@ -12,3 +12,4 @@ conversations/
 logs/
 .venv
 *.egg-info/
+.gta/

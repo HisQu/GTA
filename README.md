@@ -255,10 +255,51 @@ from dotenv import load_dotenv
 load_dotenv()
 available = await list_available_models(provider="kisski")
 # available["kisski"] als Dropdown anzeigen; die gewählte ID übernehmen.
-selected_model = available["kisski"][0]  # Beispiel: erstes Modell, sofern vorhanden
+selected_model = available["kisski"][0]["name"]  # Erstes Modell, sofern vorhanden
 async with ChatAPIClient(model=selected_model, provider="kisski") as client:
     print(await client.send_message("Hallo!"))
 ```
+
+`list_available_models()` liefert JSON-kompatible Einträge mit `name` und
+`capabilities`. Unbekannte Fähigkeiten sind `None`; nur explizit ungeeignete
+Modelle sind `False`. Aufrufende Anwendungen können daher selbst filtern:
+
+```python
+chat_models = [
+    entry
+    for entry in available["kisski"]
+    if entry["capabilities"]["gta_supported"] is not False
+]
+```
+
+### Modellfähigkeiten cachen
+
+`list_registered_model_capabilities()` speichert ermittelte Fähigkeiten lokal
+in `.gta/model_capabilities.json`. Stabile Modell-IDs werden beim nächsten
+Aufruf aus diesem Cache gelesen; neue IDs werden ergänzt. Dynamische Aliase wie
+`*-latest` werden bei `prefer_live=True` nach 24 Stunden erneut abgefragt.
+
+Der Rückgabewert enthält Modelle, strukturierte Fehler und einen
+Vollständigkeitsstatus. Dadurch bleiben bereits bekannte Modelle nutzbar, wenn
+ein Provider beim Abgleich nicht erreichbar ist:
+
+```python
+from gta import list_registered_model_capabilities
+
+result = await list_registered_model_capabilities()
+
+for model in result.models:
+    print(model.provider, model.model_name)
+
+if not result.complete:
+    print(result.errors)
+```
+
+Die Modellliste soll keine unbekannten Modelle verstecken. Aufrufende Projekte
+können anhand der Capability-Werte eigene Filter für Chat-, Bild- oder
+Audio-Auswahlfelder bauen. Bei OpenAI und KISSKI liefert der Models-Endpunkt
+häufig nur IDs; unbekannte Eigenschaften bleiben daher `None`, bis GTA oder
+der Provider sie zuverlässig bestimmen kann.
 
 `get_model_capabilities(model, provider="kisski")` ben?tigt ebenfalls den Anbieter.
 `list_registered_model_capabilities()` fragt jetzt die verf?gbaren Modelle live ab;
