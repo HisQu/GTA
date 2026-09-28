@@ -78,7 +78,10 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ):
             result = await list_available_models(provider="google")
 
-        self.assertEqual(result["google"], ["models/gemini-3.1-pro-preview", "models/not-generative"])
+        self.assertEqual(
+            [model["name"] for model in result["google"]],
+            ["models/gemini-3.1-pro-preview", "models/not-generative"],
+        )
         fake_client.close.assert_called_once()
 
     async def test_google_listing_closes_client_after_sdk_error(self) -> None:
@@ -109,7 +112,11 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ):
             result = await list_available_models(provider="openai")
 
-        self.assertEqual(result["openai"], ["future-model/alpha", "gpt-5.4", "o3-mini", "text-embedding-3-large"])
+        self.assertEqual(
+            [model["name"] for model in result["openai"]],
+            ["future-model/alpha", "gpt-5.4", "o3-mini", "text-embedding-3-large"],
+        )
+        self.assertFalse(result["openai"][-1]["capabilities"]["supports_chat"])
         fake_openai_client.close.assert_awaited_once()
 
     async def test_kisski_alias_uses_gta_static_capabilities(self) -> None:
@@ -192,7 +199,10 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ) as openai_ctor:
             result = await list_available_models(provider="kisski")
 
-        self.assertEqual(result["kisski"], ["meta-llama-3.1-8b-instruct", "qwen2.5-coder-32b-instruct"])
+        self.assertEqual(
+            [model["name"] for model in result["kisski"]],
+            ["meta-llama-3.1-8b-instruct", "qwen2.5-coder-32b-instruct"],
+        )
         openai_ctor.assert_called_once()
         self.assertEqual(str(openai_ctor.call_args.kwargs["base_url"]), "https://chat-ai.academiccloud.de/v1")
         fake_kisski_client.close.assert_awaited_once()

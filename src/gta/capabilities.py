@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from dotenv import load_dotenv
 from google import genai
@@ -216,7 +216,11 @@ async def list_registered_model_capabilities(
     if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
     available = await list_available_models()
-    entries = [(provider, model) for provider, models in available.items() for model in models]
+    entries = [
+        (provider, model["name"])
+        for provider, models in available.items()
+        for model in models
+    ]
     results: list[ModelCapabilities | None] = [None] * len(entries)
     google_live: list[tuple[int, str]] = []
     for index, (provider, model) in enumerate(entries):
@@ -242,9 +246,13 @@ async def list_registered_model_capabilities(
     return [capability for capability in results if capability is not None]
 
 
-async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
-    """
-    Lists model IDs available to the current API keys.
+async def list_available_models(
+    provider: Optional[ProviderType] = None,
+) -> dict[ProviderType, list[dict[str, Any]]]:
+    """List models visible to the configured API keys with GTA capabilities.
+
+    The return value is JSON-compatible and groups records by provider. Each
+    record has the shape ``{"name": str, "capabilities": dict}``.
     """
     providers: list[ProviderType]
     if provider is not None:
@@ -253,7 +261,7 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     else:
         providers = ["openai", "google", "kisski"]
 
-    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
+    model_ids: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
 
     if "openai" in providers:
         openai_key = os.getenv(OPENAI_API_KEY_ENV)
@@ -261,7 +269,7 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
             client = AsyncOpenAI(api_key=openai_key)
             try:
                 models = await client.models.list()
-                result["openai"] = sorted({m.id for m in models.data})
+                model_ids["openai"] = sorted({m.id for m in models.data})
             finally:
                 await client.close()
 
@@ -275,7 +283,7 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 finally:
                     client.close()
 
-            result["google"] = await asyncio.to_thread(_list_google_models)
+            model_ids["google"] = await asyncio.to_thread(_list_google_models)
 
     if "kisski" in providers:
         kisski_key = get_kisski_api_key()
@@ -283,9 +291,32 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
             client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
             try:
                 models = await client.models.list()
-                result["kisski"] = sorted({m.id for m in models.data})
+                model_ids["kisski"] = sorted({m.id for m in models.data})
             finally:
                 await client.close()
+
+    # The provider model endpoints expose IDs, but no consistent capability
+    # schema. GTA therefore returns ``None`` for unknown values and only marks
+    # a capability ``False`` when the model ID clearly identifies a feature
+    # which GTA's chat/assistant clients cannot serve.
+    non_chat_fragments = (
+        "audio", "realtime", "tts", "transcribe", "image", "dall-e",
+        "whisper", "embedding", "moderation",
+    )
+    result: dict[ProviderType, list[dict[str, Any]]] = {"openai": [], "google": [], "kisski": []}
+    for current_provider, ids in model_ids.items():
+        for model_name in ids:
+            capability_data = asdict(
+                await get_model_capabilities(model_name, provider=current_provider, prefer_live=False)
+            )
+            # The model name and provider form the outer record. Removing them
+            # here avoids returning the same information twice.
+            capability_data.pop("model_name")
+            capability_data.pop("provider")
+            is_known_non_chat_model = any(fragment in model_name.lower() for fragment in non_chat_fragments)
+            capability_data["supports_chat"] = False if is_known_non_chat_model else None
+            capability_data["gta_supported"] = False if is_known_non_chat_model else None
+            result[current_provider].append({"name": model_name, "capabilities": capability_data})
 
     return result
 

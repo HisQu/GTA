@@ -28,7 +28,7 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
             patch("gta.ChatAPI.chat_api.load_dotenv"),
         ):
             available = await list_available_models(provider="kisski")
-            selected = available["kisski"][0]
+            selected = available["kisski"][0]["name"]
             async with ChatAPIClient(model=selected, provider="kisski") as chat:
                 self.assertEqual(await chat.send_message("Hi"), "hello")
                 self.assertEqual(sdk.chat.completions.create.call_args.kwargs["model"], model)
@@ -59,7 +59,11 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
 
     async def test_capability_list_preserves_provider_for_shared_raw_id(self):
         with patch("gta.capabilities.list_available_models", new_callable=AsyncMock) as listing:
-            listing.return_value = {"openai": ["new-model"], "google": [], "kisski": ["new-model"]}
+            listing.return_value = {
+                "openai": [{"name": "new-model", "capabilities": {}}],
+                "google": [],
+                "kisski": [{"name": "new-model", "capabilities": {}}],
+            }
             caps = await list_registered_model_capabilities(prefer_live=False)
         self.assertEqual([(c.model_name, c.provider) for c in caps], [
             ("new-model", "openai"), ("new-model", "kisski")
@@ -130,7 +134,11 @@ class TestDynamicModels(unittest.IsolatedAsyncioTestCase):
             patch("gta.capabilities.list_available_models", new_callable=AsyncMock) as listing,
             patch("gta.capabilities._fetch_gemini_live_capabilities", side_effect=fetch),
         ):
-            listing.return_value = {"openai": [], "google": models, "kisski": []}
+            listing.return_value = {
+                "openai": [],
+                "google": [{"name": model, "capabilities": {}} for model in models],
+                "kisski": [],
+            }
             caps = await list_registered_model_capabilities(max_concurrency=3)
         self.assertEqual([cap.model_name for cap in caps], models)
         self.assertEqual(peak, 3)
