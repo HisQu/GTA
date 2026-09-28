@@ -23,6 +23,35 @@ class TestRawModelResolution(unittest.TestCase):
 
 
 class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_google_generate_content_does_not_imply_tool_support(self) -> None:
+        fake_model = MagicMock()
+        fake_model.input_token_limit = 1000
+        fake_model.output_token_limit = 100
+        fake_model.supported_actions = ["generateContent"]
+        fake_client = MagicMock()
+        fake_client.aio.models.get = AsyncMock(return_value=fake_model)
+        fake_client.aio.aclose = AsyncMock()
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
+            "gta.capabilities.genai.Client", return_value=fake_client
+        ):
+            caps = await get_model_capabilities("models/future", provider="google")
+        self.assertEqual(caps.source, "live")
+        self.assertIsNone(caps.supports_tools)
+        fake_client.aio.aclose.assert_awaited_once()
+        fake_client.close.assert_called_once()
+
+    async def test_google_capability_lookup_closes_client_after_sdk_error(self) -> None:
+        fake_client = MagicMock()
+        fake_client.aio.models.get = AsyncMock(side_effect=RuntimeError("SDK error"))
+        fake_client.aio.aclose = AsyncMock()
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
+            "gta.capabilities.genai.Client", return_value=fake_client
+        ):
+            caps = await get_model_capabilities("models/future", provider="google")
+        self.assertEqual(caps.source, "unknown")
+        fake_client.aio.aclose.assert_awaited_once()
+        fake_client.close.assert_called_once()
+
     async def test_gemini_25_pro_static_limit_is_not_two_million(self) -> None:
         env = dict(os.environ)
         env.pop("GOOGLE_API_KEY", None)
@@ -32,7 +61,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps.context_window_tokens, 1_048_576)
         self.assertEqual(caps.max_output_tokens, 65_536)
 
-    async def test_list_available_models_uses_gemini_generation_filter(self) -> None:
+    async def test_list_available_models_preserves_google_model_ids(self) -> None:
         fake_model_good = MagicMock()
         fake_model_good.name = "models/gemini-3.1-pro-preview"
         fake_model_good.supported_generation_methods = ["generateContent", "countTokens"]
@@ -49,14 +78,26 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ):
             result = await list_available_models(provider="google")
 
-        self.assertEqual(result["google"], ["models/gemini-3.1-pro-preview"])
+        self.assertEqual(result["google"], ["models/gemini-3.1-pro-preview", "models/not-generative"])
+        fake_client.close.assert_called_once()
 
-    async def test_list_available_models_openai_filters_chat_like_ids(self) -> None:
+    async def test_google_listing_closes_client_after_sdk_error(self) -> None:
+        fake_client = MagicMock()
+        fake_client.models.list.side_effect = RuntimeError("SDK error")
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "x"}, clear=False), patch(
+            "gta.capabilities.genai.Client", return_value=fake_client
+        ):
+            with self.assertRaisesRegex(RuntimeError, "SDK error"):
+                await list_available_models(provider="google")
+        fake_client.close.assert_called_once()
+
+    async def test_list_available_models_preserves_openai_model_ids(self) -> None:
         fake_list_response = MagicMock()
         fake_list_response.data = [
             MagicMock(id="gpt-5.4"),
             MagicMock(id="o3-mini"),
             MagicMock(id="text-embedding-3-large"),
+            MagicMock(id="future-model/alpha"),
         ]
 
         fake_openai_client = MagicMock()
@@ -68,7 +109,7 @@ class TestCapabilitiesFallback(unittest.IsolatedAsyncioTestCase):
         ):
             result = await list_available_models(provider="openai")
 
-        self.assertEqual(result["openai"], ["gpt-5.4", "o3-mini"])
+        self.assertEqual(result["openai"], ["future-model/alpha", "gpt-5.4", "o3-mini", "text-embedding-3-large"])
         fake_openai_client.close.assert_awaited_once()
 
     async def test_kisski_alias_uses_gta_static_capabilities(self) -> None:

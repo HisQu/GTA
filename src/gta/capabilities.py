@@ -43,48 +43,53 @@ _KISSKI_200K_128K_OUT = (200_000, 128_000, False)
 _KISSKI_256K = (262_144, 65_536, False)
 _KISSKI_256K_82K_OUT = (262_144, 81_920, False)
 
-_STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[bool]]] = {
-    # OpenAI
-    "o3-mini": (200_000, 100_000, True),
-    "gpt-4o": (128_000, 16_384, True),
-    "gpt-5.4": (400_000, 128_000, True),
-    "gpt-5.4-pro": (400_000, 128_000, True),
-    "gpt-5.3-chat-latest": (400_000, 128_000, True),
-    "gpt-5.3-codex": (400_000, 128_000, True),
-    "gpt-5.2": (400_000, 128_000, True),
-    "gpt-5.2-pro": (400_000, 128_000, True),
-    "gpt-5.2-chat-latest": (400_000, 128_000, True),
-    "gpt-5.2-codex": (400_000, 128_000, True),
-    "gpt-5.1-codex": (400_000, 128_000, True),
-    "gpt-5-mini": (400_000, 128_000, True),
-    "gpt-5-nano": (400_000, 128_000, True),
+_STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional[int], Optional[bool]]]] = {
+    "openai": {
+        "o3-mini": (200_000, 100_000, True),
+        "gpt-4o": (128_000, 16_384, True),
+        "gpt-5.4": (400_000, 128_000, True),
+        "gpt-5.4-pro": (400_000, 128_000, True),
+        "gpt-5.3-chat-latest": (400_000, 128_000, True),
+        "gpt-5.3-codex": (400_000, 128_000, True),
+        "gpt-5.2": (400_000, 128_000, True),
+        "gpt-5.2-pro": (400_000, 128_000, True),
+        "gpt-5.2-chat-latest": (400_000, 128_000, True),
+        "gpt-5.2-codex": (400_000, 128_000, True),
+        "gpt-5.1-codex": (400_000, 128_000, True),
+        "gpt-5-mini": (400_000, 128_000, True),
+        "gpt-5-nano": (400_000, 128_000, True),
+    },
     # Gemini fallback values from current provider model cards (live API output).
-    "models/gemini-2.5-flash": (1_048_576, 65_536, True),
-    "models/gemini-2.5-pro": (1_048_576, 65_536, True),
-    "models/gemini-2.5-flash-lite": (1_048_576, 65_536, True),
-    "models/gemini-3-flash-preview": (1_048_576, 65_536, True),
-    "models/gemini-3.1-pro-preview": (1_048_576, 65_536, True),
-    "models/gemini-3.1-flash-lite-preview": (1_048_576, 65_536, True),
-    "models/gemini-pro-latest": (1_048_576, 65_536, True),
-    "models/gemini-flash-latest": (1_048_576, 65_536, True),
-    "models/gemini-flash-lite-latest": (1_048_576, 65_536, True),
-    "models/gemini-3-pro-image-preview": (131_072, 32_768, False),
-    "apertus-70b-instruct-2509": _KISSKI_128K,
-    "deepseek-v4-flash": _KISSKI_128K,
-    "devstral-2-123b-instruct-2512": _KISSKI_256K,
-    "gemma-4-31b-it": _KISSKI_256K,
-    "glm-4.7": _KISSKI_200K_128K_OUT,
-    "openai-gpt-oss-120b": _KISSKI_128K,
-    "medgemma-27b-it": _KISSKI_128K_8K_OUT,
-    "meta-llama-3.1-8b-instruct": _KISSKI_128K,
-    "mistral-medium-3.5-128b": _KISSKI_256K,
-    "qwen3-30b-a3b-instruct-2507": _KISSKI_256K,
-    "qwen3-coder-next": _KISSKI_256K,
-    "qwen3-omni-30b-a3b-instruct": _KISSKI_256K,
-    "qwen3.5-122b-a10b": _KISSKI_256K_82K_OUT,
-    "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
-    "qwen3.6-27b": _KISSKI_256K,
-    "qwen3.6-35b-a3b": _KISSKI_256K,
+    "google": {
+        "models/gemini-2.5-flash": (1_048_576, 65_536, True),
+        "models/gemini-2.5-pro": (1_048_576, 65_536, True),
+        "models/gemini-2.5-flash-lite": (1_048_576, 65_536, True),
+        "models/gemini-3-flash-preview": (1_048_576, 65_536, True),
+        "models/gemini-3.1-pro-preview": (1_048_576, 65_536, True),
+        "models/gemini-3.1-flash-lite-preview": (1_048_576, 65_536, True),
+        "models/gemini-pro-latest": (1_048_576, 65_536, True),
+        "models/gemini-flash-latest": (1_048_576, 65_536, True),
+        "models/gemini-flash-lite-latest": (1_048_576, 65_536, True),
+        "models/gemini-3-pro-image-preview": (131_072, 32_768, False),
+    },
+    "kisski": {
+        "apertus-70b-instruct-2509": _KISSKI_128K,
+        "deepseek-v4-flash": _KISSKI_128K,
+        "devstral-2-123b-instruct-2512": _KISSKI_256K,
+        "gemma-4-31b-it": _KISSKI_256K,
+        "glm-4.7": _KISSKI_200K_128K_OUT,
+        "openai-gpt-oss-120b": _KISSKI_128K,
+        "medgemma-27b-it": _KISSKI_128K_8K_OUT,
+        "meta-llama-3.1-8b-instruct": _KISSKI_128K,
+        "mistral-medium-3.5-128b": _KISSKI_256K,
+        "qwen3-30b-a3b-instruct-2507": _KISSKI_256K,
+        "qwen3-coder-next": _KISSKI_256K,
+        "qwen3-omni-30b-a3b-instruct": _KISSKI_256K,
+        "qwen3.5-122b-a10b": _KISSKI_256K_82K_OUT,
+        "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
+        "qwen3.6-27b": _KISSKI_256K,
+        "qwen3.6-35b-a3b": _KISSKI_256K,
+    },
 }
 
 
@@ -109,30 +114,50 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
     if not api_key:
         return None
 
+    client = None
     try:
         client = genai.Client(api_key=api_key)
         model = await client.aio.models.get(model=model_name)
-        methods = getattr(model, "supported_generation_methods", []) or getattr(model, "supported_actions", [])
         return ModelCapabilities(
             model_name=model_name,
             provider="google",
             context_window_tokens=getattr(model, "input_token_limit", None),
             max_output_tokens=getattr(model, "output_token_limit", None),
-            supports_tools=("generateContent" in methods) if methods else None,
+            # generateContent support does not establish function/tool calling support.
+            supports_tools=None,
             source="live",
         )
     except Exception:
         return None
+    finally:
+        if client is not None:
+            try:
+                await client.aio.aclose()
+            finally:
+                client.close()
 
 
 def _static_model_capabilities(
     model_name: str,
     provider: ProviderType,
 ) -> Optional[ModelCapabilities]:
-    static_raw = _STATIC_CAPABILITIES.get(model_name)
+    static_raw = _STATIC_CAPABILITIES[provider].get(model_name)
     if static_raw is None:
         return None
     return _to_model_capabilities(model_name, provider, "static", static_raw)
+
+
+def _unknown_model_capabilities(
+    model_name: str, provider: ProviderType, source: CapabilitySource = "unknown"
+) -> ModelCapabilities:
+    return ModelCapabilities(
+        model_name=model_name,
+        provider=provider,
+        context_window_tokens=None,
+        max_output_tokens=None,
+        supports_tools=None,
+        source=source,
+    )
 
 
 async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapabilities]:
@@ -148,13 +173,8 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
             return None
         # KISSKI confirms availability but does not expose limits. Fall back to
         # GTA-owned static metadata instead of returning an unusable live shell.
-        return _static_model_capabilities(model_name, "kisski") or ModelCapabilities(
-            model_name=model_name,
-            provider="kisski",
-            context_window_tokens=None,
-            max_output_tokens=None,
-            supports_tools=False,
-            source="live",
+        return _static_model_capabilities(model_name, "kisski") or _unknown_model_capabilities(
+            model_name, "kisski", "live"
         )
     except Exception:
         return None
@@ -184,26 +204,42 @@ async def get_model_capabilities(
     if static_caps is not None:
         return static_caps
 
-    return ModelCapabilities(
-        model_name=resolved_model_name,
-        provider=provider,
-        context_window_tokens=None,
-        max_output_tokens=None,
-        supports_tools=None,
-        source="unknown",
-    )
+    return _unknown_model_capabilities(resolved_model_name, provider)
 
 
 async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
+    max_concurrency: int = 8,
 ) -> list[ModelCapabilities]:
-    """Return capabilities for models currently listed by configured providers."""
+    """Return listed models' capabilities with bounded Google metadata requests."""
+    if type(max_concurrency) is not int or max_concurrency < 1:
+        raise ValueError("max_concurrency must be a positive integer")
     available = await list_available_models()
-    return await asyncio.gather(
-        *(get_model_capabilities(model, provider=provider, prefer_live=prefer_live)
-          for provider, models in available.items() for model in models)
-    )
+    entries = [(provider, model) for provider, models in available.items() for model in models]
+    results: list[ModelCapabilities | None] = [None] * len(entries)
+    google_live: list[tuple[int, str]] = []
+    for index, (provider, model) in enumerate(entries):
+        if provider == "kisski":
+            # The listing has already confirmed availability; another /models
+            # request per model would duplicate the same provider call.
+            results[index] = _static_model_capabilities(model, "kisski") or _unknown_model_capabilities(
+                model, "kisski", "live"
+            )
+        elif provider == "google" and prefer_live:
+            google_live.append((index, model))
+        else:
+            results[index] = await get_model_capabilities(model, provider=provider, prefer_live=False)
+
+    for offset in range(0, len(google_live), max_concurrency):
+        batch = google_live[offset:offset + max_concurrency]
+        capabilities = await asyncio.gather(*(
+            get_model_capabilities(model, provider="google", prefer_live=True)
+            for _, model in batch
+        ))
+        for (index, _), capability in zip(batch, capabilities):
+            results[index] = capability
+    return [capability for capability in results if capability is not None]
 
 
 async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
@@ -225,30 +261,21 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
             client = AsyncOpenAI(api_key=openai_key)
             try:
                 models = await client.models.list()
-                ids = [m.id for m in models.data]
-                result["openai"] = sorted(
-                    model_id
-                    for model_id in ids
-                    if any(prefix in model_id for prefix in ("gpt-", "o1-", "o3-", "chatgpt"))
-                )
+                result["openai"] = sorted({m.id for m in models.data})
             finally:
                 await client.close()
 
     if "google" in providers:
         google_key = os.getenv(GOOGLE_API_KEY_ENV)
         if google_key:
-            def _list_google_generate_models() -> list[str]:
+            def _list_google_models() -> list[str]:
                 client = genai.Client(api_key=google_key)
-                ids: list[str] = []
-                for model in client.models.list():
-                    methods = getattr(model, "supported_generation_methods", []) or getattr(
-                        model, "supported_actions", []
-                    )
-                    if "generateContent" in methods:
-                        ids.append(model.name)
-                return sorted(set(ids))
+                try:
+                    return sorted({model.name for model in client.models.list()})
+                finally:
+                    client.close()
 
-            result["google"] = await asyncio.to_thread(_list_google_generate_models)
+            result["google"] = await asyncio.to_thread(_list_google_models)
 
     if "kisski" in providers:
         kisski_key = get_kisski_api_key()
