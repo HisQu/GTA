@@ -39,6 +39,9 @@ class GeminiAssistantImplementation:
         self.current_model_name = model_name
         self.local_assistant_id = assistant_id or str(uuid.uuid4())
 
+        # The public facade maps its provider-neutral ``fallback_model`` to
+        # these legacy names. Keep the quota-switching condition here; add
+        # provider-specific conditions in this implementation when needed.
         self.pro_model_name = pro_model_name
         self.flash_model_name = flash_model_name
         self.is_on_fallback_model = (

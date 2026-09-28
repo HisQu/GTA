@@ -56,6 +56,10 @@ class AssistantAPIClient:
         assistant_id: Optional[str] = None,
         *,
         provider: Provider,
+        # Documentation: Keep provider-specific fallback examples in the
+        # README.md AssistantAPI section aligned with this parameter. Document
+        # that it is opt-in and activated only after a quota/rate-limit error.
+        fallback_model: str | None = None,
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ):
@@ -64,6 +68,11 @@ class AssistantAPIClient:
         ----------
         provider:
             Provider serving the raw model ID: openai, google, or kisski.
+        fallback_model:
+            Optional model from the same provider to use after the primary
+            model is quota- or rate-limited (HTTP 429). No fallback is
+            selected implicitly. Provider implementations may add more
+            provider-specific fallback conditions.
         max_retries:
             Maximum total number of attempts (initial attempt + retries) for
             transient API errors (503, 429, connection errors).
@@ -73,6 +82,10 @@ class AssistantAPIClient:
         """
         self.initial_model_name = model_name_for_creation
         self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation, provider)
+        self.fallback_model = fallback_model
+        self.resolved_fallback_model: str | None = None
+        if fallback_model is not None:
+            self.resolved_fallback_model, _ = resolve_model_api(fallback_model, provider)
         logger.info(f"AssistantAPIClient initialising for {self.api_type} with model '{self.resolved_model_name}' (user specified: '{model_name_for_creation}')")
 
         self.assistant_id: Optional[str] = assistant_id
@@ -87,12 +100,15 @@ class AssistantAPIClient:
             api_key = os.getenv(OPENAI_API_KEY_ENV)
             if not api_key:
                 raise EnvironmentError(f"Environment variable {OPENAI_API_KEY_ENV} not set for OpenAI.")
-            self.impl = OpenAIAssistantImplementation(
-                api_key=api_key,
-                assistant_id=self.assistant_id,
-                max_retries=max_retries,
-                retry_max_wait=retry_max_wait,
-            )
+            openai_kwargs: dict[str, Any] = {
+                "api_key": api_key,
+                "assistant_id": self.assistant_id,
+                "max_retries": max_retries,
+                "retry_max_wait": retry_max_wait,
+            }
+            if self.resolved_fallback_model is not None:
+                openai_kwargs["fallback_model"] = self.resolved_fallback_model
+            self.impl = OpenAIAssistantImplementation(**openai_kwargs)
         elif self.api_type == "google":
             api_key = os.getenv(GOOGLE_API_KEY_ENV)
             if not api_key:
@@ -102,6 +118,8 @@ class AssistantAPIClient:
                 api_key=api_key,
                 model_name=self.resolved_model_name,
                 assistant_id=self.assistant_id,
+                pro_model_name=self.resolved_model_name if self.resolved_fallback_model else None,
+                flash_model_name=self.resolved_fallback_model,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
@@ -109,14 +127,17 @@ class AssistantAPIClient:
             api_key = get_kisski_api_key()
             if not api_key:
                 raise EnvironmentError("Environment variable KISSKI_API_KEY not set for KISSKI.")
-            self.impl = KisskiAssistantImplementation(
-                api_key=api_key,
-                model_name=self.resolved_model_name,
-                assistant_id=self.assistant_id,
-                base_url=get_kisski_base_url(),
-                max_retries=max_retries,
-                retry_max_wait=retry_max_wait,
-            )
+            kisski_kwargs: dict[str, Any] = {
+                "api_key": api_key,
+                "model_name": self.resolved_model_name,
+                "assistant_id": self.assistant_id,
+                "base_url": get_kisski_base_url(),
+                "max_retries": max_retries,
+                "retry_max_wait": retry_max_wait,
+            }
+            if self.resolved_fallback_model is not None:
+                kisski_kwargs["fallback_model"] = self.resolved_fallback_model
+            self.impl = KisskiAssistantImplementation(**kisski_kwargs)
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.resolved_model_name}'.")
         logger.debug(f"Client implementation type: {type(self.impl).__name__}")

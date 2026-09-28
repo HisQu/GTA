@@ -40,6 +40,24 @@ class _CaptureGeminiImpl:
         self.thread_id = None
 
 
+class _CaptureOpenAIImpl:
+    def __init__(
+        self,
+        api_key: str,
+        assistant_id: str | None = None,
+        *,
+        fallback_model: str | None = None,
+        max_retries: int = 3,
+        retry_max_wait: float = 60.0,
+    ):
+        self.api_key = api_key
+        self.assistant_id = assistant_id
+        self.fallback_model = fallback_model
+        self.max_retries = max_retries
+        self.retry_max_wait = retry_max_wait
+        self.thread_id = None
+
+
 class TestAssistantFallbackSelection(unittest.TestCase):
     def test_raw_pro_model_has_no_implicit_fallback(self) -> None:
         with (
@@ -50,6 +68,36 @@ class TestAssistantFallbackSelection(unittest.TestCase):
 
         self.assertIsNone(client.impl.pro_model_name)  # type: ignore[attr-defined]
         self.assertIsNone(client.impl.flash_model_name)  # type: ignore[attr-defined]
+
+    def test_explicit_fallback_is_passed_to_gemini_implementation(self) -> None:
+        with (
+            patch.dict(os.environ, {"GOOGLE_API_KEY": "test-google-key"}, clear=False),
+            patch("gta.AssistantAPI.assistant_api.GeminiAssistantImplementation", _CaptureGeminiImpl),
+        ):
+            client = AssistantAPIClient(
+                model_name_for_creation="gemini-2.5-pro",
+                provider="google",
+                fallback_model="gemini-2.5-flash",
+            )
+
+        self.assertEqual(client.fallback_model, "gemini-2.5-flash")
+        self.assertEqual(client.resolved_fallback_model, "gemini-2.5-flash")
+        self.assertEqual(client.impl.pro_model_name, "gemini-2.5-pro")  # type: ignore[attr-defined]
+        self.assertEqual(client.impl.flash_model_name, "gemini-2.5-flash")  # type: ignore[attr-defined]
+
+    def test_explicit_fallback_is_passed_to_openai_implementation(self) -> None:
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "test-openai-key"}, clear=False),
+            patch("gta.AssistantAPI.assistant_api.OpenAIAssistantImplementation", _CaptureOpenAIImpl),
+        ):
+            client = AssistantAPIClient(
+                model_name_for_creation="gpt-4o",
+                provider="openai",
+                fallback_model="gpt-4o-mini",
+            )
+
+        self.assertEqual(client.resolved_fallback_model, "gpt-4o-mini")
+        self.assertEqual(client.impl.fallback_model, "gpt-4o-mini")  # type: ignore[attr-defined]
 
 
 if __name__ == "__main__":

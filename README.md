@@ -301,4 +301,20 @@ async with ChatAPIClient(model=selected_model, provider="kisski") as client:
 `get_model_capabilities(model, provider="kisski")` ben?tigt ebenfalls den Anbieter.
 `list_registered_model_capabilities()` fragt jetzt die verf?gbaren Modelle live ab;
 `prefer_live=False` betrifft nur deren Metadaten. Unbekannte Limits bleiben `None`.
+
+Ein Fallback wird nicht automatisch ausgewaehlt. API-Nutzer koennen ihn fuer
+einen Anbieter explizit konfigurieren:
+
+```python
+client = AssistantAPIClient(
+    model_name_for_creation="gemini-2.5-pro",
+    provider="google",
+    fallback_model="gemini-2.5-flash",
+)
+```
+
+Bei einem HTTP-429 wechselt der Client auf das angegebene Modell. Ohne
+`fallback_model` bleibt die zuvor konfigurierte Modellauswahl unveraendert.
+Das Fallback-Modell muss zum selben Anbieter gehoeren. Neue Implementierungen
+koennen weitere provider-spezifische Umschaltbedingungen ergaenzen.
 Die Assistant-Fassade w?hlt keinen automatischen Gemini-Fallback mehr.

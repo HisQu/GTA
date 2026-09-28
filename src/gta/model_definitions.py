@@ -134,9 +134,7 @@ def get_kisski_chat_completion_params(model_name: str) -> dict[str, object]:
 
     return params
 
-Provider = Literal["openai", "google", "kisski"]
-
-def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
+def resolve_model_api(model: str, provider: Literal["openai", "google", "kisski"]) -> tuple[str, Literal["openai", "google", "kisski"]]:
     """
     Validate the provider and return the raw model ID unchanged.
 
@@ -147,6 +145,6 @@ def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
     Returns:
         A tuple of (model, provider), without static model validation.
     """
-    if provider not in Provider.__args__:
-        raise ValueError(f"Invalid provider: {provider}. Must be one of {Provider.__args__}")
+    if provider not in Literal["openai", "google", "kisski"]:
+        raise ValueError(f"Invalid provider: {provider}. Must be one of {Literal['openai', 'google', 'kisski']}")
     return model, provider
