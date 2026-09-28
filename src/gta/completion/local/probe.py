@@ -168,9 +168,13 @@ async def probe_local_cli(
 async def probe_local_providers(
     *, policy: CliProbePolicy = DEFAULT_PROBE_POLICY
 ) -> tuple[LocalCliStatus, ...]:
-    """Probe supported names in stable order for the local runner."""
+    """Observe local providers in stable order, including Codex account/models."""
+    from .codex import CodexProbePolicy, probe_codex_capability
+
     return tuple(
         await asyncio.gather(
-            *(probe_local_cli(provider, policy=policy) for provider in _EXECUTABLES)
+            probe_codex_capability(policy=CodexProbePolicy(cli=policy)),
+            probe_local_cli("google", policy=policy),
+            probe_local_cli("anthropic", policy=policy),
         )
     )

@@ -5,7 +5,13 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from gta.completion.local import CliProbePolicy, probe_local_cli, probe_local_providers
+from gta.completion.local import (
+    CliProbePolicy,
+    LocalCliModel,
+    LocalCliStatus,
+    probe_local_cli,
+    probe_local_providers,
+)
 from gta.completion.local.probe import DEFAULT_PROBE_POLICY, _claude_auth, _codex_auth
 
 
@@ -53,15 +59,26 @@ class LocalCliProbeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_policy_is_shared_across_provider_probes(self) -> None:
         policy = CliProbePolicy(max_output_bytes=512, timeout_seconds=2.5)
+        codex_status = LocalCliStatus(
+            "openai", True, "0.158.0", "signed_in", "subscription", "unverified",
+            "execution_boundary_unverified",
+            (LocalCliModel("account-model", "Account Model"),),
+        )
         with (
             patch("gta.completion.local.probe.shutil.which", return_value="gemini"),
+            patch("gta.completion.local.codex.probe_codex_capability", new_callable=AsyncMock,
+                  return_value=codex_status) as codex,
             patch(
                 "gta.completion.local.probe._run_command",
                 new_callable=AsyncMock,
                 return_value=(0, "1.2.3"),
             ) as run,
         ):
-            await probe_local_providers(policy=policy)
+            statuses = await probe_local_providers(policy=policy)
+        self.assertEqual(statuses[0], codex_status)
+        self.assertEqual(statuses[0].models[0].id, "account-model")
+        self.assertEqual(statuses[0].capability_state, "unverified")
+        self.assertIs(codex.await_args.kwargs["policy"].cli, policy)
         self.assertTrue(run.await_args_list)
         self.assertTrue(all(call.kwargs["policy"] is policy for call in run.await_args_list))
 
