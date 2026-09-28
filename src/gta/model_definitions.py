@@ -145,14 +145,7 @@ def resolve_model_api(model: str, provider: Literal["openai", "google", "kisski"
     Returns:
         A tuple of (model, provider), without static model validation.
     """
-<<<<<<< HEAD
-    if provider not in Literal["openai", "google", "kisski"]:
-        raise ValueError(f"Invalid provider: {provider}. Must be one of {Literal['openai', 'google', 'kisski']}")
-=======
-    from typing import get_args
-
-    valid_providers = get_args(Provider)
+    valid_providers = ("openai", "google", "kisski")
     if provider not in valid_providers:
         raise ValueError(f"Invalid provider: {provider}. Must be one of {valid_providers}")
->>>>>>> 4a2ee4f97f675c1cd87de3fd7f7937d94baf57dc
     return model, provider

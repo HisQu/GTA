@@ -9,10 +9,9 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from gta.model_definitions import (
-    Provider,
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
@@ -55,7 +54,7 @@ class AssistantAPIClient:
         model_name_for_creation: str,
         assistant_id: Optional[str] = None,
         *,
-        provider: Provider,
+        provider: Literal["openai", "google", "kisski"],
         # Documentation: Keep provider-specific fallback examples in the
         # README.md AssistantAPI section aligned with this parameter. Document
         # that it is opt-in and activated only after a quota/rate-limit error.
@@ -416,7 +415,7 @@ async def _demo():
         if not os.getenv(GOOGLE_API_KEY_ENV):
             print(f"{GOOGLE_API_KEY_ENV} not set. Skipping Gemini demo.")
         else:
-            gemini_client = AssistantAPIClient(model_name_for_creation="models/gemini-2.5-pro", provider="google")
+            gemini_client = AssistantAPIClient(model_name_for_creation="models/gemini-2.5-pro", provider="google", fallback_model="models/gemini-2.5-flash")
             await gemini_client.init_assistant(name="Gemini Demo Assistant", instructions="You are a poetic and brief assistant.")
             
             await gemini_client.start_run(user_message="Hello, Gemini! Write a short poem about code.")

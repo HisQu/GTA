@@ -260,7 +260,6 @@ async with ChatAPIClient(model=selected_model, provider="kisski") as client:
     print(await client.send_message("Hallo!"))
 ```
 
-<<<<<<< HEAD
 `get_model_capabilities(model, provider="kisski")` ben?tigt ebenfalls den Anbieter.
 `list_registered_model_capabilities()` fragt jetzt die verf?gbaren Modelle live ab;
 `prefer_live=False` betrifft nur deren Metadaten. Unbekannte Limits bleiben `None`.
@@ -281,7 +280,6 @@ Bei einem HTTP-429 wechselt der Client auf das angegebene Modell. Ohne
 Das Fallback-Modell muss zum selben Anbieter gehoeren. Neue Implementierungen
 koennen weitere provider-spezifische Umschaltbedingungen ergaenzen.
 Die Assistant-Fassade w?hlt keinen automatischen Gemini-Fallback mehr.
-=======
 `get_model_capabilities(model, provider="kisski")` benötigt ebenfalls den Anbieter.
 `list_registered_model_capabilities()` fragt jetzt die verfügbaren Modelle live ab;
 `prefer_live=False` betrifft nur deren Metadaten. Die Modellliste kann auch Modelle ohne Chat-Unterstützung enthalten; unbekannte Limits und Tool-Unterstützung bleiben `None`.
@@ -293,4 +291,3 @@ Dies ist eine inkompatible API-Änderung. Projekte mit fest gepinnter GTA-Versio
 müssen beim Aktualisieren an `ChatAPIClient`, `AssistantAPIClient`,
 `resolve_model_api` und `get_model_capabilities` den Anbieter übergeben und
 frühere Kurzformen durch rohe Modell-IDs des jeweiligen Anbieters ersetzen.
->>>>>>> 4a2ee4f97f675c1cd87de3fd7f7937d94baf57dc

@@ -2,12 +2,11 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from dotenv import load_dotenv
 
 from gta.model_definitions import (
-    Provider,
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
@@ -43,7 +42,7 @@ class ChatAPIClient:
         model: str,
         prompt: str = "",
         *,
-        provider: Provider,
+        provider: Literal["openai", "google", "kisski"],
         max_retries: int = 5,
         retry_max_wait: float = 60.0,
     ) -> None:
