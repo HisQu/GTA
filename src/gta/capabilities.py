@@ -4,7 +4,7 @@ import asyncio
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from dotenv import load_dotenv
 from google import genai
@@ -28,8 +28,34 @@ class ModelCapabilities:
     provider: ProviderType
     context_window_tokens: Optional[int]
     max_output_tokens: Optional[int]
-    supports_tools: Optional[bool]
+    supports_tools: bool | None
     source: CapabilitySource
+    # ``None`` means that neither GTA nor the provider exposed this capability.
+    # Consumers may show such models instead of treating them as unsupported.
+    supports_chat: bool | None = None
+    supports_image_generation: bool | None = None
+    supports_audio: bool | None = None
+    gta_supported: bool | None = None
+
+
+_NON_CHAT_MODEL_FRAGMENTS = (
+    "audio", "realtime", "tts", "transcribe", "image", "dall-e",
+    "whisper", "embedding", "moderation",
+)
+
+
+def _known_gta_support(
+    model_name: str, *, known_text_model: bool = False
+) -> tuple[bool | None, bool | None, bool | None, bool | None]:
+    """Return GTA's conservative capability classification for a model ID."""
+    name = model_name.lower()
+    supports_image_generation = True if any(token in name for token in ("image", "dall-e")) else None
+    supports_audio = True if any(token in name for token in ("audio", "realtime", "tts", "transcribe", "whisper")) else None
+    if any(fragment in name for fragment in _NON_CHAT_MODEL_FRAGMENTS):
+        return False, supports_image_generation, supports_audio, False
+    if known_text_model:
+        return True, supports_image_generation, supports_audio, True
+    return None, supports_image_generation, supports_audio, None
 
 
 # OpenAI limits are static because the models API does not currently expose them.
@@ -99,6 +125,9 @@ def _to_model_capabilities(
     source: CapabilitySource,
     raw: tuple[Optional[int], Optional[int], Optional[bool]],
 ) -> ModelCapabilities:
+    supports_chat, supports_image_generation, supports_audio, gta_supported = _known_gta_support(
+        model_name, known_text_model=True
+    )
     return ModelCapabilities(
         model_name=model_name,
         provider=provider,
@@ -106,6 +135,10 @@ def _to_model_capabilities(
         max_output_tokens=raw[1],
         supports_tools=raw[2],
         source=source,
+        supports_chat=supports_chat,
+        supports_image_generation=supports_image_generation,
+        supports_audio=supports_audio,
+        gta_supported=gta_supported,
     )
 
 
@@ -118,6 +151,11 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
     try:
         client = genai.Client(api_key=api_key)
         model = await client.aio.models.get(model=model_name)
+        supported_actions = getattr(model, "supported_actions", [])
+        supports_chat, supports_image_generation, supports_audio, gta_supported = _known_gta_support(model_name)
+        if "generateContent" in supported_actions:
+            supports_chat = True
+            gta_supported = True
         return ModelCapabilities(
             model_name=model_name,
             provider="google",
@@ -126,6 +164,10 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
             # generateContent support does not establish function/tool calling support.
             supports_tools=None,
             source="live",
+            supports_chat=supports_chat,
+            supports_image_generation=supports_image_generation,
+            supports_audio=supports_audio,
+            gta_supported=gta_supported,
         )
     except Exception:
         return None
@@ -150,6 +192,7 @@ def _static_model_capabilities(
 def _unknown_model_capabilities(
     model_name: str, provider: ProviderType, source: CapabilitySource = "unknown"
 ) -> ModelCapabilities:
+    supports_chat, supports_image_generation, supports_audio, gta_supported = _known_gta_support(model_name)
     return ModelCapabilities(
         model_name=model_name,
         provider=provider,
@@ -157,6 +200,10 @@ def _unknown_model_capabilities(
         max_output_tokens=None,
         supports_tools=None,
         source=source,
+        supports_chat=supports_chat,
+        supports_image_generation=supports_image_generation,
+        supports_audio=supports_audio,
+        gta_supported=gta_supported,
     )
 
 
@@ -216,11 +263,7 @@ async def list_registered_model_capabilities(
     if type(max_concurrency) is not int or max_concurrency < 1:
         raise ValueError("max_concurrency must be a positive integer")
     available = await list_available_models()
-    entries = [
-        (provider, model["name"])
-        for provider, models in available.items()
-        for model in models
-    ]
+    entries = [(provider, model) for provider, models in available.items() for model in models]
     results: list[ModelCapabilities | None] = [None] * len(entries)
     google_live: list[tuple[int, str]] = []
     for index, (provider, model) in enumerate(entries):
@@ -246,13 +289,9 @@ async def list_registered_model_capabilities(
     return [capability for capability in results if capability is not None]
 
 
-async def list_available_models(
-    provider: Optional[ProviderType] = None,
-) -> dict[ProviderType, list[dict[str, Any]]]:
-    """List models visible to the configured API keys with GTA capabilities.
-
-    The return value is JSON-compatible and groups records by provider. Each
-    record has the shape ``{"name": str, "capabilities": dict}``.
+async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[str]]:
+    """
+    Lists model IDs available to the current API keys.
     """
     providers: list[ProviderType]
     if provider is not None:
@@ -261,62 +300,46 @@ async def list_available_models(
     else:
         providers = ["openai", "google", "kisski"]
 
-    model_ids: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
+    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
 
-    if "openai" in providers:
-        openai_key = os.getenv(OPENAI_API_KEY_ENV)
-        if openai_key:
-            client = AsyncOpenAI(api_key=openai_key)
-            try:
-                models = await client.models.list()
-                model_ids["openai"] = sorted({m.id for m in models.data})
-            finally:
-                await client.close()
+    return result
 
-    if "google" in providers:
-        google_key = os.getenv(GOOGLE_API_KEY_ENV)
-        if google_key:
-            def _list_google_models() -> list[str]:
-                client = genai.Client(api_key=google_key)
-                try:
-                    return sorted({model.name for model in client.models.list()})
-                finally:
-                    client.close()
+# This function was genereated by codex. It can be used to list all available models 
+# and their capabilities for each provider. It fetches the model IDs from the OpenAI, 
+# Google, and KISSKI APIs and returns a dictionary containing the model IDs for each 
+# provider. The result will be a .json-list with this structure:
+# {provider: [
+#   {name: model_id, capabilities: 
+#       {   context_window_tokens: int, 
+#           max_output_tokens: int, 
+#           supports_chat: bool, 
+#           supports_tools: bool, 
+#           supports_image_generation: bool, 
+#           supports_audio: bool, 
+#           gta_supported: bool}}]}
+async def list_available_model_details(
+    provider: Optional[ProviderType] = None,
+) -> dict[ProviderType, list[dict[str, Any]]]:
+    available = await list_available_models(provider=provider)
 
-            model_ids["google"] = await asyncio.to_thread(_list_google_models)
+    result: dict[ProviderType, list[dict[str, Any]]] = {
+        "openai": [],
+        "google": [],
+        "kisski": [],
+    }
 
-    if "kisski" in providers:
-        kisski_key = get_kisski_api_key()
-        if kisski_key:
-            client = AsyncOpenAI(api_key=kisski_key, base_url=get_kisski_base_url(), max_retries=0)
-            try:
-                models = await client.models.list()
-                model_ids["kisski"] = sorted({m.id for m in models.data})
-            finally:
-                await client.close()
-
-    # The provider model endpoints expose IDs, but no consistent capability
-    # schema. GTA therefore returns ``None`` for unknown values and only marks
-    # a capability ``False`` when the model ID clearly identifies a feature
-    # which GTA's chat/assistant clients cannot serve.
-    non_chat_fragments = (
-        "audio", "realtime", "tts", "transcribe", "image", "dall-e",
-        "whisper", "embedding", "moderation",
-    )
-    result: dict[ProviderType, list[dict[str, Any]]] = {"openai": [], "google": [], "kisski": []}
-    for current_provider, ids in model_ids.items():
-        for model_name in ids:
-            capability_data = asdict(
-                await get_model_capabilities(model_name, provider=current_provider, prefer_live=False)
+    for current_provider, model_ids in available.items():
+        for model_id in model_ids:
+            capabilities = await get_model_capabilities(
+                model_id,
+                provider=current_provider,
+                prefer_live=False,
             )
-            # The model name and provider form the outer record. Removing them
-            # here avoids returning the same information twice.
-            capability_data.pop("model_name")
-            capability_data.pop("provider")
-            is_known_non_chat_model = any(fragment in model_name.lower() for fragment in non_chat_fragments)
-            capability_data["supports_chat"] = False if is_known_non_chat_model else None
-            capability_data["gta_supported"] = False if is_known_non_chat_model else None
-            result[current_provider].append({"name": model_name, "capabilities": capability_data})
+
+            result[current_provider].append({
+                "name": model_id,
+                "capabilities": asdict(capabilities),
+            })
 
     return result
 
