@@ -13,6 +13,8 @@ DEFAULT_KISSKI_BASE_URL = "https://chat-ai.academiccloud.de/v1"
 DEFAULT_KISSKI_TIMEOUT_SECONDS = 360.0
 DEFAULT_KISSKI_TEMPERATURE = 0.0
 
+Provider = Literal["openai", "google", "kisski"]
+
 
 def get_kisski_api_key() -> str | None:
     """Return the KISSKI API key."""
@@ -134,7 +136,8 @@ def get_kisski_chat_completion_params(model_name: str) -> dict[str, object]:
 
     return params
 
-def resolve_model_api(model: str, provider: Literal["openai", "google", "kisski"]) -> tuple[str, Literal["openai", "google", "kisski"]]:
+
+def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
     """
     Validate the provider and return the raw model ID unchanged.
 
@@ -145,7 +148,6 @@ def resolve_model_api(model: str, provider: Literal["openai", "google", "kisski"
     Returns:
         A tuple of (model, provider), without static model validation.
     """
-    valid_providers = ("openai", "google", "kisski")
-    if provider not in valid_providers:
-        raise ValueError(f"Invalid provider: {provider}. Must be one of {valid_providers}")
+    if provider not in Provider.__args__:
+        raise ValueError(f"Invalid provider: {provider}. Must be one of {Provider.__args__}")
     return model, provider
