@@ -108,6 +108,30 @@ completion adapter is enabled for them. Anthropic's terms for third-party
 subscription integrations remain a separate release decision; this technical
 adapter does not claim product approval.
 
+An offline Codex App Server 0.158.0 probe used a separate `CODEX_HOME`, empty
+workspace, dummy credential and localhost fake Responses provider. Explicit
+tool and extension settings plus experimental `thread/start.environments=[]`
+produced a request with `tools: []`; a fake streamed `pong` then completed one
+turn. The ignored `.local/codex-boundary/` harness records this transport proof.
+It does not establish ChatGPT sign-in, subscription execution or a production
+adapter. App Server supports provider-owned browser and device-code sign-in;
+a future DMW-specific persistent Codex home could use that flow without GTA
+reading or copying credentials ([App Server auth](https://learn.chatgpt.com/docs/app-server),
+[Codex state locations](https://learn.chatgpt.com/docs/config-file/config-advanced)).
+
+The output limit is a separate contract gap. Claude local passes a supplied
+`max_output_tokens` through `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. Codex 0.158.0
+exposes no output-token cap in its App Server
+[thread](https://github.com/openai/codex/blob/rust-v0.158.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs)
+or [turn](https://github.com/openai/codex/blob/rust-v0.158.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs)
+parameters. The fake Responses request also omitted `max_output_tokens`.
+Do not silently discard the
+request field or treat a reserved estimate as a provider-enforced limit. Codex
+remains unavailable for workflows that require that limit until DMW's workflow
+policy explicitly distinguishes an enforced cap from estimate-only budgeting;
+the existing default behavior stays unchanged. This does not affect the API
+adapters or Claude local path.
+
 ## Contract and policy
 
 `CompletionRequest`/`CompletionResponse` use strict Pydantic validation and wire
