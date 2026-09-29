@@ -49,6 +49,11 @@ class ModelCapabilities:
     supports_tools: Optional[bool]
     source: CapabilitySource
 
+    @property
+    def display_name(self) -> str:
+        """Friendly catalogue label; the exact model_name remains the request ID."""
+        return self.model_name.removeprefix("models/")
+
 
 # OpenAI limits are static because the models API does not currently expose them.
 # Values for GPT-5.4 and GPT-5.3 Codex are from the official OpenAI model pages.

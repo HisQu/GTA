@@ -1,5 +1,6 @@
 """Shared completion contract and async service."""
 
+from .capabilities import ConnectionCapabilities, connection_capabilities
 from .errors import (
     AuthenticationError,
     ContextTooLongError,
@@ -39,6 +40,7 @@ __all__ = [
     "CompletionRequest",
     "CompletionResponse",
     "CompletionService",
+    "ConnectionCapabilities",
     "ContextTooLongError",
     "Credentials",
     "GTAProviderError",
@@ -55,6 +57,7 @@ __all__ = [
     "ToolDefinition",
     "UnavailableError",
     "Usage",
+    "connection_capabilities",
     "estimate_tokens",
     "request_from_dict",
     "response_from_dict",

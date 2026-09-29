@@ -10,6 +10,7 @@ import shutil
 from dataclasses import replace
 from typing import Any
 
+from ..capabilities import connection_capabilities
 from ..errors import (
     AuthenticationError,
     InvalidRequestError,
@@ -217,8 +218,9 @@ class ClaudeLocalAdapter:
             raise InvalidRequestError("Local Claude uses the CLI's own authentication")
         if request.tools:
             raise InvalidRequestError("Native CLI tools are unavailable in restricted mode")
-        if request.temperature is not None:
-            raise InvalidRequestError("Claude Code does not expose temperature control")
+        capabilities = connection_capabilities(request.provider, request.connection_mode)
+        if capabilities.supports_temperature is False and request.temperature is not None:
+            raise InvalidRequestError("This completion connection does not expose temperature control")
 
         status = await probe_local_cli("anthropic", policy=self.probe_policy)
         if not status.installed or status.version is None:
