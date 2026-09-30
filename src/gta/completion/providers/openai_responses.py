@@ -15,6 +15,7 @@ from ..models import (
     ToolCall,
     Usage,
 )
+from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
     close_provider_client,
@@ -130,6 +131,8 @@ class OpenAIAdapter:
             incomplete = getattr(raw, "incomplete_details", None)
             finish = getattr(incomplete, "reason", None) or getattr(raw, "status", None)
             return CompletionResponse(
+                runtime_facts=completion_runtime_facts(self, sdk_name="openai"
+                    if self.client_factory is _default_client else None),
                 message=Message(
                     role="assistant",
                     content="".join(texts) or None,

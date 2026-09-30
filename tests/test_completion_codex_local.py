@@ -70,6 +70,10 @@ async def test_exact_restricted_launch_and_native_cumulative_usage(codex_profile
     assert result.usage.input_tokens == 20 and result.usage.output_tokens == 7
     assert result.usage.cached_input_tokens == 4
     assert result.provider_model is None
+    assert result.runtime_facts.cli_name == "codex-cli"
+    assert result.runtime_facts.cli_version == "0.159.2"
+    assert result.runtime_facts.sdk_name is result.runtime_facts.sdk_version is None
+    assert spawn.await_count == 1
     assert process.terminated and process.stdin_closed
     args, options = spawn.await_args.args, spawn.await_args.kwargs
     assert args[0] == str(codex_profile.native_executable)

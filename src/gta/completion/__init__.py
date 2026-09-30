@@ -15,6 +15,7 @@ from .mock import MockAdapter
 from .models import (
     CompletionRequest,
     CompletionResponse,
+    CompletionRuntimeFacts,
     Message,
     SessionState,
     TokenEstimate,
@@ -39,6 +40,7 @@ __all__ = [
     "CompletionLimiter",
     "CompletionRequest",
     "CompletionResponse",
+    "CompletionRuntimeFacts",
     "CompletionService",
     "ConnectionCapabilities",
     "ContextTooLongError",

@@ -104,7 +104,7 @@ class ClaudeLocalAdapterTests(unittest.IsolatedAsyncioTestCase):
             clients.append(client)
             return client
         with (
-            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()),
+            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()) as probe,
             patch("gta.completion.local.claude.shutil.which", return_value="claude.exe"),
             patch("claude_agent_sdk.ClaudeSDKClient", side_effect=factory),
         ):
@@ -120,6 +120,10 @@ class ClaudeLocalAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Describe a small data model", client.sent)
         self.assertEqual(response.message.content, "Model drafted")
         self.assertEqual(response.provider_model, "served-model")
+        self.assertEqual(response.runtime_facts.cli_name, "claude")
+        self.assertEqual(response.runtime_facts.cli_version, status().version)
+        self.assertEqual(response.runtime_facts.sdk_name, "claude-agent-sdk")
+        probe.assert_awaited_once()
         self.assertEqual(response.usage.input_tokens, 12)
         self.assertEqual(response.usage.cached_input_tokens, 3)
         self.assertIsNone(response.session)

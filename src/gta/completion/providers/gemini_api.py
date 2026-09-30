@@ -15,6 +15,7 @@ from ..models import (
     ToolCall,
     Usage,
 )
+from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
     close_provider_client,
@@ -171,6 +172,8 @@ class GeminiAdapter:
             )
             finish = getattr(candidate, "finish_reason", None)
             return CompletionResponse(
+                runtime_facts=completion_runtime_facts(self, sdk_name="google-genai"
+                    if self.client_factory is _default_client else None),
                 message=Message(
                     role="assistant",
                     content=text or None,

@@ -123,6 +123,9 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.usage.cached_input_tokens, 2)
         self.assertEqual(first.provider_model, "served-model")
         self.assertEqual(first.request_id, "req-1")
+        for result in (first, second):
+            self.assertIsNone(result.runtime_facts.sdk_name)
+            self.assertIsNone(result.runtime_facts.sdk_version)
         self.assertEqual(second.message.content, "done")
         self.assertEqual(made[0][0]["api_key"], "key-A")
         self.assertEqual(made[1][0]["api_key"], "key-B")
@@ -249,6 +252,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.message.tool_calls[0].id, "g1")
         self.assertEqual(result.usage.cached_input_tokens, 4)
         self.assertEqual(result.provider_model, "served-gemini")
+        self.assertIsNone(result.runtime_facts.sdk_name)
+        self.assertIsNone(result.runtime_facts.sdk_version)
         self.assertEqual(made[0]["http_options"].retry_options.attempts, 1)
         self.assertTrue(
             generate.call_args.kwargs["config"].automatic_function_calling.disable
@@ -302,6 +307,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             request("anthropic", tools=True), Credentials(api_key="a-key")
         )
         self.assertEqual(result.usage.input_tokens, 15)
+        self.assertIsNone(result.runtime_facts.sdk_name)
+        self.assertIsNone(result.runtime_facts.sdk_version)
         self.assertEqual(result.usage.cached_input_tokens, 7)
         self.assertEqual(result.message.tool_calls[0].name, "lookup")
         self.assertEqual(made[0]["max_retries"], 0)

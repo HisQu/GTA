@@ -13,6 +13,7 @@ from ...errors import (
     UnavailableError,
 )
 from ...models import CompletionRequest, CompletionResponse, Message, Usage
+from ...runtime import completion_runtime_facts
 from ...service import Credentials
 from ..transcript import system_prompt, transcript_prompt
 from . import protocol
@@ -187,7 +188,10 @@ class CodexLocalAdapter:
                 "threadId": thread, "environments": [],
                 "input": [{"type": "text", "text": transcript_prompt(request)}],
             }})
-            return await _receive_turn(session, thread, request_id)
+            response = await _receive_turn(session, thread, request_id)
+            return response.model_copy(update={"runtime_facts": completion_runtime_facts(
+                self, cli_name="codex-cli", cli_version=session.cli_version,
+            )})
 
         try:
             return await asyncio.wait_for(perform(), self.completion_timeout_seconds)

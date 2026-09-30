@@ -31,10 +31,9 @@ Prompt builders that need a synchronous, offline context limit can call
 same GTA metadata table as the async lookup and returns unknown fields as `None`;
 it does not verify model availability or spawn an event loop.
 
-The new `gta.completion` API supplies a stateless, versioned boundary for DMW and
-future local runners. It is additive: existing Chat/Assistant consumers have not
-been migrated. The branch builds on the explicit-provider 0.3 API; applications
-must test their complete dependency graph before changing a GTA pin.
+The `gta.completion` API supplies a stateless, versioned boundary for DMW and
+its local runner. Applications must test their complete dependency graph before
+changing a GTA pin.
 
 ## Ownership
 
@@ -214,9 +213,31 @@ Unknown usage is `None`, never zero. Returned usage includes cached input tokens
 where exposed; emulation correction usage is added only where both values are
 known. Monetary cost and quota are not fabricated. `estimate_tokens` is a rough,
 model-independent character heuristic marked as an estimate, unsuitable for a
-hard context-limit guarantee. Existing `gta.capabilities` remains the single model
-catalogue; migration of its legacy environment-based credential lookup is still
-required before DMW exposes personal model discovery.
+hard context-limit guarantee. `gta.capabilities` remains the single model
+catalogue; selected personal connections use its explicit credentials contract.
+
+## Observed runtime facts
+
+A completion may carry `runtime_facts: CompletionRuntimeFacts`. The frozen DTO
+records the actual adapter class identifier and observed GTA/package versions.
+`gta_revision` is present only when installed GTA distribution metadata provides
+an immutable VCS commit hash. Editable/local installs and missing or malformed
+metadata leave it absent; the DTO never retains the source URL or local paths.
+
+API adapters identify the SDK only when using their default SDK client factory.
+Injected clients do not inherit whichever SDK happens to be installed. Local
+Claude responses reuse the CLI version already observed by the completion's
+preflight, and identify the Claude Agent SDK. Restricted Codex responses reuse
+the exact native version check already performed when opening that session; no
+provider SDK is claimed. Capturing these facts launches no additional process or
+provider request. Requested model IDs, advertised model lists and earlier device
+heartbeats never become provider-reported model or per-call runtime facts.
+
+The runtime field and its unknown optional values are omitted from serialization.
+Old responses round-trip without new facts, and readers never reconstruct old
+runtime facts using today's installation. DMW persists the reported response facts
+with the existing completion receipt and timestamps; GTA stores no run history.
+Pydantic 2.12 or later is required for this omission contract.
 
 ## Verification and remaining gates
 
@@ -233,8 +254,9 @@ The offline suite tests actual SDK-shaped serialization and fake transports. It
 does not certify a live model, quota, API key, or CLI login. Record live smoke
 evidence for every enabled provider/model/tool mode before production cutover.
 
-DMW, OPA and NER still have legacy aliases and calls without an explicit provider.
-Migrate those pinned consumers together; do not update only GTA inside a running
-DMW environment. Connections, pairing, installers, sessions and provider batch
-APIs remain separate delivery steps. The local Claude adapter does not make DMW
-dispatch or deployed pairing available by itself.
+Upgrade pinned GTA consumers on the DMW server and DMW Connect together.
+New consumers can read old responses with absent runtime facts, but older strict
+consumers reject unknown response fields. Test the coordinated pins and the
+complete dependency graph before deployment. DMW workflow, pairing, installer,
+and scientific acceptance status belongs to its
+[completion plan](https://github.com/HisQu/datamodel-workflow/blob/refactor/datamodel-workflow/docs/RefactorCompletionPlan.md).

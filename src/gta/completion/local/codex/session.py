@@ -34,6 +34,7 @@ class RestrictedCodexSession:
         self.models: tuple[LocalCliModel, ...] = ()
         self.auth_state: AuthState = "unknown"
         self.auth_mode: AuthMode = "unknown"
+        self.cli_version: str | None = None
         self.launch_pending = False
         self.aborted = False
 
@@ -63,7 +64,7 @@ class RestrictedCodexSession:
         self.root = Path(tempfile.mkdtemp(prefix="gta-codex-"))
         env = child_environment(home, self.root)
         self.launch_pending = True
-        await verify_native(executable, env, self.workspace, self.policy.cli, self._launch_cleanup)
+        self.cli_version = await verify_native(executable, env, self.workspace, self.policy.cli, self._launch_cleanup)
         self.launch_pending = True
         self.process = await native_process.launch(
             str(executable), *restricted_arguments(), env=env, cwd=self.workspace,

@@ -153,7 +153,7 @@ def restricted_arguments() -> tuple[str, ...]:
 async def verify_native(
     executable: Path, env: dict[str, str], cwd: Path, policy: CliProbePolicy,
     cleanup_callback: Callable[[bool], None] | None = None,
-) -> None:
+) -> str:
     result = await _run_command(
         str(executable), "--version", policy=policy, env=env, cwd=cwd,
         creationflags=subprocess.CREATE_NO_WINDOW,
@@ -161,6 +161,7 @@ async def verify_native(
     )
     if result is None or result != (0, f"codex-cli {VERIFIED_CODEX_VERSION}\n"):
         raise UnavailableError("Codex native version is unverified")
+    return result[1].removeprefix("codex-cli ").strip()
 
 
 def thread_parameters(model: str, workspace: Path, instructions: str = "") -> dict[str, Any]:

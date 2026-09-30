@@ -9,6 +9,7 @@ from typing import Any
 from gta.model_definitions import DEFAULT_KISSKI_BASE_URL
 
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
+from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
     close_provider_client,
@@ -116,6 +117,8 @@ class KISSKIAdapter:
                 cached_input_tokens=getattr(details, "cached_tokens", None),
             )
             return CompletionResponse(
+                runtime_facts=completion_runtime_facts(self, sdk_name="openai"
+                    if self.client_factory is _default_client else None),
                 message=Message(
                     role="assistant", content=returned.content, tool_calls=calls
                 ),

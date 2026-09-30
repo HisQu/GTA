@@ -17,6 +17,7 @@ from ..errors import (
     UnavailableError,
 )
 from ..models import CompletionRequest, CompletionResponse, Message, Usage
+from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from .probe import (
     DEFAULT_PROBE_POLICY,
@@ -307,6 +308,8 @@ class ClaudeLocalAdapter:
         if result_message.is_error:
             raise ProviderCleanupError("Claude Code returned an unsuccessful result")
         return CompletionResponse(
+            runtime_facts=completion_runtime_facts(self, sdk_name="claude-agent-sdk",
+                cli_name="claude", cli_version=status.version),
             message=Message(role="assistant", content=result_message.result or text),
             usage=_usage(result_message.usage),
             finish_reason=result_message.stop_reason or "stop",

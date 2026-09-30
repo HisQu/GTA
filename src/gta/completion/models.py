@@ -160,6 +160,44 @@ class CompletionRequest(ContractModel):
         return self
 
 
+class CompletionRuntimeFacts(ContractModel):
+    """Non-secret facts observed by the adapter that performed this completion.
+
+    Package versions come from installed distribution metadata. CLI versions
+    reuse the completion's existing version check; none is inferred from a
+    requested model, configured executable, catalogue or earlier heartbeat.
+    """
+
+    adapter_id: str = Field(min_length=1, max_length=200)
+    gta_version: str | None = Field(default=None, min_length=1, max_length=160,
+                                    exclude_if=lambda value: value is None)
+    gta_revision: str | None = Field(default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                                     exclude_if=lambda value: value is None)
+    sdk_name: str | None = Field(default=None, min_length=1, max_length=160,
+                                 exclude_if=lambda value: value is None)
+    sdk_version: str | None = Field(default=None, min_length=1, max_length=160,
+                                    exclude_if=lambda value: value is None)
+    cli_name: str | None = Field(default=None, min_length=1, max_length=160,
+                                 exclude_if=lambda value: value is None)
+    cli_version: str | None = Field(default=None, min_length=1, max_length=160,
+                                    exclude_if=lambda value: value is None)
+
+    @field_validator("adapter_id", "gta_version", "sdk_name", "sdk_version", "cli_name", "cli_version")
+    @classmethod
+    def trimmed_facts(cls, value: str | None) -> str | None:
+        if value is not None and value != value.strip():
+            raise ValueError("Runtime facts must be nonempty trimmed values")
+        return value
+
+    @model_validator(mode="after")
+    def named_versions(self) -> CompletionRuntimeFacts:
+        if self.sdk_version is not None and self.sdk_name is None:
+            raise ValueError("An observed SDK version requires its package name")
+        if self.cli_version is not None and self.cli_name is None:
+            raise ValueError("An observed CLI version requires its CLI name")
+        return self
+
+
 class CompletionResponse(ContractModel):
     schema_version: WireVersion = 1
 
@@ -169,6 +207,7 @@ class CompletionResponse(ContractModel):
     finish_reason: str | None = None
     provider_model: str | None = None
     request_id: str | None = None
+    runtime_facts: CompletionRuntimeFacts | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_response(self) -> CompletionResponse:
