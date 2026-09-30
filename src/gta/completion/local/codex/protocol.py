@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..json_rpc import FrameBudget as FrameBudget
+from ..json_rpc import ProtocolError as ProtocolError
+from ..json_rpc import read_frame
+from ..json_rpc import send as send
 from ..probe import DEFAULT_PROBE_POLICY, CliProbePolicy
 
 
@@ -41,51 +44,11 @@ class CodexProbePolicy:
 DEFAULT_CODEX_PROBE_POLICY = CodexProbePolicy()
 
 
-class ProtocolError(Exception):
-    """The restricted App Server contract could not be verified."""
-
-
-@dataclass(slots=True)
-class FrameBudget:
-    frames: int = 0
-    bytes: int = 0
-
-    def consume(self, size: int, policy: CodexProbePolicy) -> None:
-        self.frames += 1
-        self.bytes += size
-        if self.frames > policy.max_turn_frames or self.bytes > policy.max_turn_bytes:
-            raise ProtocolError("Native completion exceeded stream budget")
-
-
-async def send(process: asyncio.subprocess.Process, message: dict[str, Any]) -> None:
-    if process.stdin is None:
-        raise ProtocolError("App Server stdin unavailable")
-    process.stdin.write((json.dumps(message, allow_nan=False) + "\n").encode())
-    await process.stdin.drain()
-
-
 async def read(
     process: asyncio.subprocess.Process, policy: CodexProbePolicy, *,
     budget: FrameBudget | None = None,
 ) -> dict[str, Any]:
-    if process.stdout is None:
-        raise ProtocolError("App Server stdout unavailable")
-    try:
-        line = await process.stdout.readline()
-    except (ValueError, asyncio.LimitOverrunError) as error:
-        raise ProtocolError("App Server frame too large") from error
-    if not line or len(line) > policy.max_frame_bytes:
-        raise ProtocolError("App Server ended or exceeded frame limit")
-    if budget is not None:
-        budget.consume(len(line), policy)
-    try:
-        frame = json.loads(line)
-    except ValueError as error:
-        raise ProtocolError("Invalid App Server frame") from error
-    if not isinstance(frame, dict) or ("id" in frame and "method" in frame):
-        # Never answer approval, auth refresh, elicitation or native tool requests.
-        raise ProtocolError("Unexpected App Server request")
-    return frame
+    return await read_frame(process, policy.max_frame_bytes, budget=budget)
 
 
 async def request(

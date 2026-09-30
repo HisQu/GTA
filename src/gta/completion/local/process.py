@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 from collections.abc import Callable
 from typing import Any
 
 from ..errors import ProviderCleanupError
+
+
+def hidden_creationflags() -> int:
+    """Hide Windows console children; other platforms have no creation flags."""
+    if sys.platform == "win32":
+        return subprocess.CREATE_NO_WINDOW
+    return 0
 
 
 async def close(process: asyncio.subprocess.Process, seconds: float) -> bool:

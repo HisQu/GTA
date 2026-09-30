@@ -6,7 +6,6 @@ import json
 import os
 import platform
 import shutil
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ from typing import Any
 
 from ...errors import InvalidRequestError, UnavailableError
 from ..probe import CliProbePolicy, _run_command
+from ..process import hidden_creationflags
 
 VERIFIED_CODEX_VERSION = "0.159.2"
 _NATIVE_RELATIVE = Path("vendor/x86_64-pc-windows-msvc/bin/codex.exe")
@@ -156,7 +156,7 @@ async def verify_native(
 ) -> str:
     result = await _run_command(
         str(executable), "--version", policy=policy, env=env, cwd=cwd,
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=hidden_creationflags(),
         cleanup_callback=cleanup_callback,
     )
     if result is None or result != (0, f"codex-cli {VERIFIED_CODEX_VERSION}\n"):

@@ -26,6 +26,7 @@ _CONNECTION_MODES: dict[str, frozenset[ConnectionMode]] = {
 _TEMPERATURE_SUPPORT: dict[tuple[str, ConnectionMode], bool] = {
     ("anthropic", "local"): False,
     ("openai", "local"): False,
+    ("google", "local"): True,
 }
 _OUTPUT_CAP_SUPPORT: dict[tuple[str, ConnectionMode], bool] = {
     ("openai", "api"): True,
@@ -34,6 +35,7 @@ _OUTPUT_CAP_SUPPORT: dict[tuple[str, ConnectionMode], bool] = {
     ("anthropic", "api"): True,
     ("anthropic", "local"): True,
     ("openai", "local"): False,
+    ("google", "local"): True,
 }
 
 

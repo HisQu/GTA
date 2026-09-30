@@ -57,7 +57,7 @@ def test_factory_requires_explicit_profile_and_rejects_unknown_provider():
     from gta.completion.errors import UnavailableError
 
     with pytest.raises(UnavailableError):
-        local_completion_adapter("google")
+        local_completion_adapter("unknown-provider")
 
 
 @pytest.mark.asyncio

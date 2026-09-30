@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -70,7 +69,7 @@ class RestrictedCodexSession:
             str(executable), *restricted_arguments(), env=env, cwd=self.workspace,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=self.policy.max_frame_bytes + 1,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=native_process.hidden_creationflags(),
             seconds=self.policy.total_seconds, shutdown_seconds=self.policy.shutdown_seconds,
             cleanup_callback=self._launch_cleanup,
         )

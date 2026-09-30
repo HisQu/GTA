@@ -66,7 +66,7 @@ async def _receive_turn(
     usage = Usage()
     final_text: dict[str, str] = {}
     text_bytes = 0
-    budget = protocol.FrameBudget()
+    budget = protocol.FrameBudget(session.policy.max_turn_frames, session.policy.max_turn_bytes)
     while True:
         frame = await protocol.read(process, session.policy, budget=budget)
         if "id" in frame:

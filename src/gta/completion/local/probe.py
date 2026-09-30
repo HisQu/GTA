@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .codex.profile import CodexLocalProfile
+    from .gemini.profile import GeminiLocalProfile
 
 LocalProvider = Literal["openai", "google", "anthropic"]
 AuthState = Literal["signed_in", "signed_out", "unknown"]
@@ -184,15 +185,17 @@ async def probe_local_cli(
 async def probe_local_providers(
     *, policy: CliProbePolicy = DEFAULT_PROBE_POLICY,
     codex_profile: CodexLocalProfile | None = None,
+    gemini_profile: GeminiLocalProfile | None = None,
 ) -> tuple[LocalCliStatus, ...]:
     """Observe local providers in stable order, including Codex account/models."""
     from .claude import probe_claude_capability
     from .codex import CodexProbePolicy, probe_codex_capability
+    from .gemini import probe_gemini_capability
 
     return tuple(
         await asyncio.gather(
             probe_codex_capability(policy=CodexProbePolicy(cli=policy), profile=codex_profile),
-            probe_local_cli("google", policy=policy),
+            probe_gemini_capability(profile=gemini_profile),
             probe_claude_capability(probe_policy=policy),
         )
     )

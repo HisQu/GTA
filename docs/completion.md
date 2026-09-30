@@ -102,8 +102,10 @@ override fails closed so local execution cannot silently use API billing.
 Cancellation disconnects the SDK process; interrupted or ambiguous attempts
 have unknown usage and are not automatically retried.
 
-Gemini CLI remains observation-only. Anthropic's terms for third-party
-subscription integrations remain a separate release decision.
+Restricted Gemini CLI completion uses an explicit dedicated provider profile;
+see [its version, authentication and usage contract](completion-gemini-local.md).
+Anthropic's terms for third-party subscription integrations remain a separate
+release decision.
 
 ## Local Codex transport
 
@@ -227,9 +229,9 @@ metadata leave it absent; the DTO never retains the source URL or local paths.
 API adapters identify the SDK only when using their default SDK client factory.
 Injected clients do not inherit whichever SDK happens to be installed. Local
 Claude responses reuse the CLI version already observed by the completion's
-preflight, and identify the Claude Agent SDK. Restricted Codex responses reuse
-the exact native version check already performed when opening that session; no
-provider SDK is claimed. Capturing these facts launches no additional process or
+preflight, and identify the Claude Agent SDK. Restricted Codex and Gemini responses
+reuse the exact native version check already performed when opening that session;
+no provider SDK is claimed. Capturing these facts launches no additional process or
 provider request. Requested model IDs, advertised model lists and earlier device
 heartbeats never become provider-reported model or per-call runtime facts.
 
