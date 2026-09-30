@@ -1,7 +1,13 @@
 """Local provider probes and restricted Claude Code completion."""
 
 from .claude import ClaudeLocalAdapter, probe_claude_capability
-from .codex import CodexProbePolicy, probe_codex_capability
+from .codex import (
+    CodexLocalAdapter,
+    CodexLocalProfile,
+    CodexProbePolicy,
+    probe_codex_capability,
+)
+from .factory import local_completion_adapter
 from .probe import (
     CliProbePolicy,
     LocalCliModel,
@@ -13,9 +19,12 @@ from .probe import (
 __all__ = [
     "ClaudeLocalAdapter",
     "CliProbePolicy",
+    "CodexLocalAdapter",
+    "CodexLocalProfile",
     "CodexProbePolicy",
     "LocalCliModel",
     "LocalCliStatus",
+    "local_completion_adapter",
     "probe_claude_capability",
     "probe_codex_capability",
     "probe_local_cli",

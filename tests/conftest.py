@@ -5,6 +5,8 @@ import os
 import pytest
 import pytest_socket
 
+from tests.support.codex_profile import codex_profile as codex_profile
+
 LIVE = os.environ.get("GTA_LIVE_TESTS") == "1"
 collect_ignore = [] if LIVE else ["test_gta_clients.py"]
 

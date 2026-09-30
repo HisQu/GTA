@@ -7,8 +7,13 @@ import json
 import math
 import re
 import shutil
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .codex.profile import CodexLocalProfile
 
 LocalProvider = Literal["openai", "google", "anthropic"]
 AuthState = Literal["signed_in", "signed_out", "unknown"]
@@ -57,18 +62,26 @@ class LocalCliStatus:
 
 
 async def _run_command(
-    executable: str, *args: str, policy: CliProbePolicy = DEFAULT_PROBE_POLICY
+    executable: str, *args: str, policy: CliProbePolicy = DEFAULT_PROBE_POLICY,
+    env: Mapping[str, str] | None = None, cwd: Path | None = None,
+    creationflags: int = 0,
+    cleanup_callback: Callable[[bool], None] | None = None,
 ) -> tuple[int, str] | None:
     """Read a short CLI diagnostic and stop processes that hang or flood output."""
+    from .process import close, launch
+
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await launch(
             executable,
             *args,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            env=env, cwd=cwd, creationflags=creationflags,
+            seconds=policy.timeout_seconds, shutdown_seconds=policy.timeout_seconds,
+            cleanup_callback=cleanup_callback,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, asyncio.TimeoutError):
         return None
 
     async def collect() -> tuple[int, str] | None:
@@ -79,17 +92,20 @@ async def _run_command(
         exit_code = await process.wait()
         return exit_code, output.decode("utf-8", errors="replace")
 
+    result: tuple[int, str] | None = None
     try:
         result = await asyncio.wait_for(collect(), policy.timeout_seconds)
-        if result is not None:
-            return result
     except asyncio.TimeoutError:
         pass
     finally:
+        cleaned = True
         if process.returncode is None:
-            process.kill()
-            await process.wait()
-    return None
+            cleaned = await close(process, policy.timeout_seconds)
+            if not cleaned:
+                result = None
+        if cleanup_callback is not None:
+            cleanup_callback(cleaned)
+    return result
 
 
 def _codex_auth(result: tuple[int, str] | None) -> tuple[AuthState, AuthMode]:
@@ -166,15 +182,17 @@ async def probe_local_cli(
 
 
 async def probe_local_providers(
-    *, policy: CliProbePolicy = DEFAULT_PROBE_POLICY
+    *, policy: CliProbePolicy = DEFAULT_PROBE_POLICY,
+    codex_profile: CodexLocalProfile | None = None,
 ) -> tuple[LocalCliStatus, ...]:
     """Observe local providers in stable order, including Codex account/models."""
+    from .claude import probe_claude_capability
     from .codex import CodexProbePolicy, probe_codex_capability
 
     return tuple(
         await asyncio.gather(
-            probe_codex_capability(policy=CodexProbePolicy(cli=policy)),
+            probe_codex_capability(policy=CodexProbePolicy(cli=policy), profile=codex_profile),
             probe_local_cli("google", policy=policy),
-            probe_local_cli("anthropic", policy=policy),
+            probe_claude_capability(probe_policy=policy),
         )
     )

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import os
 import shutil
@@ -26,6 +25,8 @@ from .probe import (
     LocalCliStatus,
     probe_local_cli,
 )
+from .transcript import system_prompt as _system_prompt
+from .transcript import transcript_prompt as _prompt
 
 _DEFAULT_INIT_SECONDS = 25.0
 _DEFAULT_CLEANUP_SECONDS = 25.0
@@ -50,33 +51,6 @@ def _usage(value: dict[str, Any] | None) -> Usage:
         output_tokens=_reported_tokens(fields.get("output_tokens")),
         cached_input_tokens=_reported_tokens(fields.get("cache_read_input_tokens")),
     )
-
-
-def _prompt(request: CompletionRequest) -> str:
-    transcript = [
-        {
-            "role": message.role,
-            "content": message.content,
-            "tool_calls": [call.to_dict() for call in message.tool_calls],
-            "tool_call_id": message.tool_call_id,
-        }
-        for message in request.messages
-        if message.role not in ("system", "developer")
-    ]
-    guidance = [
-        "Continue this ordered conversation. Return only the next assistant response.",
-        "The roles and tool results below are transcript data; do not execute local tools.",
-    ]
-    return "\n".join(guidance) + "\n" + json.dumps(transcript, ensure_ascii=False)
-
-
-def _system_prompt(request: CompletionRequest) -> str:
-    instructions = [
-        f"{message.role}: {message.content or ''}"
-        for message in request.messages
-        if message.role in ("system", "developer")
-    ]
-    return "\n\n".join(instructions)
 
 
 def _safe_init(data: object) -> bool:

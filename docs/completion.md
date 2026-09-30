@@ -46,7 +46,7 @@ must test their complete dependency graph before changing a GTA pin.
   personal billing is DMW policy, not a separate GTA transport.
 - A local runner owns device pairing and dispatch transport. Provider-owned
   sign-in and session files remain local. API adapters reject
-  `connection_mode="local"`; the separate Claude Code adapter supports it.
+  `connection_mode="local"`; separate restricted native adapters support it.
 
 ## Example without network access
 
@@ -103,34 +103,80 @@ override fails closed so local execution cannot silently use API billing.
 Cancellation disconnects the SDK process; interrupted or ambiguous attempts
 have unknown usage and are not automatically retried.
 
-Codex and Gemini CLI have read-only installation/auth probes only; no local
-completion adapter is enabled for them. Anthropic's terms for third-party
-subscription integrations remain a separate release decision; this technical
-adapter does not claim product approval.
+Gemini CLI remains observation-only. Anthropic's terms for third-party
+subscription integrations remain a separate release decision.
 
-An offline Codex App Server 0.158.0 probe used a separate `CODEX_HOME`, empty
-workspace, dummy credential and localhost fake Responses provider. Explicit
-tool and extension settings plus experimental `thread/start.environments=[]`
-produced a request with `tools: []`; a fake streamed `pong` then completed one
-turn. The ignored `.local/codex-boundary/` harness records this transport proof.
-It does not establish ChatGPT sign-in, subscription execution or a production
-adapter. App Server supports provider-owned browser and device-code sign-in;
-a future DMW-specific persistent Codex home could use that flow without GTA
-reading or copying credentials ([App Server auth](https://learn.chatgpt.com/docs/app-server),
-[Codex state locations](https://learn.chatgpt.com/docs/config-file/config-advanced)).
+## Local Codex transport
 
-The output limit is a separate contract gap. Claude local passes a supplied
-`max_output_tokens` through `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. Codex 0.158.0
-exposes no output-token cap in its App Server
-[thread](https://github.com/openai/codex/blob/rust-v0.158.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs)
-or [turn](https://github.com/openai/codex/blob/rust-v0.158.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs)
-parameters. The fake Responses request also omitted `max_output_tokens`.
-Do not silently discard the
-request field or treat a reserved estimate as a provider-enforced limit. Codex
-remains unavailable for workflows that require that limit until DMW's workflow
-policy explicitly distinguishes an enforced cap from estimate-only budgeting;
-the existing default behavior stays unchanged. This does not affect the API
-adapters or Claude local path.
+`CodexLocalProfile(state_home=Path(...), native_executable=Path(...) | None)`
+selects a dedicated existing provider-owned `CODEX_HOME`; the normal personal
+`.codex` directory is rejected. GTA never reads or copies authentication files,
+performs login, or passes API credentials. The user signs into that dedicated
+profile through the official CLI in a separate terminal. A caller can leave
+`native_executable` unset to resolve npm's official Windows x64 platform package.
+GTA verifies its package ownership and native `--version` before every launch.
+Only **0.159.2 on Windows x64** is verified; other versions/platforms stay blocked.
+
+Use `local_completion_adapter("openai", codex_profile=profile)` or
+`CodexLocalAdapter(profile)` with `provider="openai"`, `connection_mode="local"`,
+and an exact model ID returned by
+`probe_local_providers(codex_profile=profile)`. That probe also owns Claude
+readiness refinement. Without a dedicated profile, Codex returns
+`dedicated_profile_required` without personal auth/model discovery. Readiness
+requires subscription authentication, a model catalogue, restricted thread
+initialization and confirmed native process cleanup; it does not assert quota.
+
+Codex accepts `max_output_tokens=None` (provider-managed output), and rejects a
+supplied cap, temperature, native tools, credentials and resume state before
+submission. `ConnectionCapabilities.supports_max_output_tokens` is `False` for
+Codex local, `True` for supported API transports and Claude local, and `None`
+where unknown. GTA supplies no accounting estimates or pretend token limit.
+The workflow owner decides whether provider-managed output is acceptable and
+reserves its own estimate. Existing requests that supply an enforced cap remain
+blocked on Codex.
+
+The adapter starts a fresh ephemeral App Server thread and replays the full
+ordered application transcript as text, with system/developer guidance separate.
+It isolates `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, temporary files and
+workspace; only essential OS variables reach the child. Dedicated configuration
+permits model/reasoning/verbosity and ChatGPT login settings, rejects provider
+overrides and extensions, and tolerates native-generated databases and system
+skills. Native system skills are never selected: both thread and turn use
+`environments=[]`, with empty dynamic tools and capability roots. Shell, image,
+browser, web, MCP, plugins, apps, hooks, subagents and other tool features are
+disabled; thread sandbox is read-only without tool networking and approvals
+are never granted. No native tool, question, approval or auth-refresh request is
+translated into an application action.
+
+The two tool settings
+`tools.experimental_request_user_input.enabled=false` and
+`tools.update_plan.enabled=false` are recognized by the exact versioned
+[configuration source](https://github.com/openai/codex/blob/rust-v0.159.2/codex-rs/config/src/config_toml.rs)
+and [schema](https://github.com/openai/codex/blob/rust-v0.159.2/codex-rs/core/config.schema.json).
+The first is experimental and absent from the public App Server config DTO;
+upgrading Codex requires a new native restriction proof, schema review and
+explicit version update. Unknown flags/settings are not assumed to work.
+
+An unpaid native 0.159.2 loopback proof used dummy credentials and the production
+restriction arguments/thread parameters. Text, shell, patch, MCP and native
+question scenarios all advertised `tools: []`, created no execution marker and
+surfaced no tool/approval/question requests. Synthetic ancestor AGENTS and
+isolated HOME instructions were absent; a default-environment positive control
+loaded the ancestor instructions. The local receipts are in
+`.local/codex-boundary-0.159.2/` and `.local/codex-context-review/` (ignored).
+This establishes the tested native boundary, not live account execution or
+model quality. See [App Server](https://learn.chatgpt.com/docs/app-server) and
+[state locations](https://learn.chatgpt.com/docs/config-file/config-advanced).
+
+One GTA submission can cause several native HTTP inferences: App Server handled
+the adversarial unknown function by internally continuing inference. GTA never
+replays a submitted or ambiguous turn. It reports the latest native cumulative
+thread usage (a fresh thread), or leaves usage unknown if absent; it does not
+claim exact HTTP counts. Completion is bounded by deadline, frame/aggregate
+stream budgets, cancellation, and confirmed direct native process cleanup.
+Unconfirmed launch/cleanup or post-submission failure is nonretryable; external
+cancellation stays cancellation while its late-process reaper retains cleanup
+ownership. No successful response or ready capability is returned on uncertainty.
 
 ## Contract and policy
 

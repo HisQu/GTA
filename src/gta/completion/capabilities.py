@@ -13,6 +13,7 @@ class ConnectionCapabilities:
 
     supported: bool | None
     supports_temperature: bool | None
+    supports_max_output_tokens: bool | None = None
 
 
 # Local names identify the CLI boundary, not a ready or installed executable.
@@ -24,6 +25,15 @@ _CONNECTION_MODES: dict[str, frozenset[ConnectionMode]] = {
 }
 _TEMPERATURE_SUPPORT: dict[tuple[str, ConnectionMode], bool] = {
     ("anthropic", "local"): False,
+    ("openai", "local"): False,
+}
+_OUTPUT_CAP_SUPPORT: dict[tuple[str, ConnectionMode], bool] = {
+    ("openai", "api"): True,
+    ("google", "api"): True,
+    ("kisski", "api"): True,
+    ("anthropic", "api"): True,
+    ("anthropic", "local"): True,
+    ("openai", "local"): False,
 }
 
 
@@ -39,4 +49,5 @@ def connection_capabilities(provider: str, connection_mode: ConnectionMode) -> C
     return ConnectionCapabilities(
         supported=connection_mode in modes if modes is not None else None,
         supports_temperature=_TEMPERATURE_SUPPORT.get((provider, connection_mode)),
+        supports_max_output_tokens=_OUTPUT_CAP_SUPPORT.get((provider, connection_mode)),
     )
