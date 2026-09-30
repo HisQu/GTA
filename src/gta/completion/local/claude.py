@@ -28,6 +28,7 @@ from .probe import (
 )
 
 _DEFAULT_INIT_SECONDS = 25.0
+_DEFAULT_CLEANUP_SECONDS = 25.0
 _CONFLICTING_ENV = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -157,14 +158,31 @@ def _restricted_options(
     )
 
 
+async def _disconnect_client(client: Any, timeout_seconds: float) -> bool:
+    """Bound SDK cleanup; uncertainty must never establish capability or success."""
+    try:
+        await asyncio.wait_for(client.disconnect(), timeout_seconds)
+    except Exception:
+        return False
+    return True
+
+
+async def _read_server_info(client: Any) -> object:
+    await client.connect()
+    return await client.get_server_info()
+
+
 async def probe_claude_capability(
     *,
     init_timeout_seconds: float = _DEFAULT_INIT_SECONDS,
+    cleanup_timeout_seconds: float = _DEFAULT_CLEANUP_SECONDS,
     probe_policy: CliProbePolicy = DEFAULT_PROBE_POLICY,
 ) -> LocalCliStatus:
     """Verify restricted SDK initialization and list models without a prompt."""
     if not math.isfinite(init_timeout_seconds) or init_timeout_seconds <= 0:
         raise ValueError("init_timeout_seconds must be positive and finite")
+    if not math.isfinite(cleanup_timeout_seconds) or cleanup_timeout_seconds <= 0:
+        raise ValueError("cleanup_timeout_seconds must be positive and finite")
     status = await probe_local_cli("anthropic", policy=probe_policy)
     if status.auth_state != "signed_in" or status.auth_mode != "subscription":
         return status
@@ -179,20 +197,22 @@ async def probe_claude_capability(
         return replace(status, reason_code="local_extra_missing")
     client = ClaudeSDKClient(options=_restricted_options(cli_path, None, None))
     try:
-        await asyncio.wait_for(client.connect(), init_timeout_seconds)
-        info = await client.get_server_info()
+        info = await asyncio.wait_for(_read_server_info(client), init_timeout_seconds)
         models = _models(info) if isinstance(info, dict) else ()
         safe = bool(models)
-        return replace(
+        observed = replace(
             status,
             capability_state="ready" if safe else "unverified",
             reason_code="capability_verified" if safe else "model_catalog_unavailable",
             models=models,
         )
     except Exception:
-        return replace(status, reason_code="capability_probe_failed")
+        observed = replace(status, reason_code="capability_probe_failed")
     finally:
-        await client.disconnect()
+        cleaned = await _disconnect_client(client, cleanup_timeout_seconds)
+    if not cleaned:
+        return replace(status, reason_code="capability_cleanup_failed")
+    return observed
 
 
 class ClaudeLocalAdapter:
@@ -202,10 +222,14 @@ class ClaudeLocalAdapter:
         self,
         *,
         init_timeout_seconds: float = _DEFAULT_INIT_SECONDS,
+        cleanup_timeout_seconds: float = _DEFAULT_CLEANUP_SECONDS,
         probe_policy: CliProbePolicy = DEFAULT_PROBE_POLICY,
     ) -> None:
         if not math.isfinite(init_timeout_seconds) or init_timeout_seconds <= 0:
             raise ValueError("init_timeout_seconds must be positive and finite")
+        if not math.isfinite(cleanup_timeout_seconds) or cleanup_timeout_seconds <= 0:
+            raise ValueError("cleanup_timeout_seconds must be positive and finite")
+        self.cleanup_timeout_seconds = cleanup_timeout_seconds
         self.init_timeout_seconds = init_timeout_seconds
         self.probe_policy = probe_policy
 
@@ -245,6 +269,7 @@ class ClaudeLocalAdapter:
         except ImportError as error:
             raise UnavailableError("Install gta[local] for Claude Code support") from error
         submitted = False
+        cancelled = False
         options = _restricted_options(
             cli_path, request.model, request.max_output_tokens, _system_prompt(request)
         )
@@ -255,8 +280,7 @@ class ClaudeLocalAdapter:
         result_message: Any = None
         init_seen = False
         try:
-            await asyncio.wait_for(client.connect(), self.init_timeout_seconds)
-            info = await client.get_server_info()
+            info = await asyncio.wait_for(_read_server_info(client), self.init_timeout_seconds)
             if not isinstance(info, dict) or request.model not in {
                 model.id for model in _models(info)
             }:
@@ -287,6 +311,7 @@ class ClaudeLocalAdapter:
                     result_message = message
                     break
         except asyncio.CancelledError:
+            cancelled = True
             raise
         except (InvalidRequestError, AuthenticationError, ProviderCleanupError):
             raise
@@ -297,7 +322,9 @@ class ClaudeLocalAdapter:
                 ) from error
             raise UnavailableError("Claude Code failed before request submission") from error
         finally:
-            await client.disconnect()
+            cleaned = await _disconnect_client(client, self.cleanup_timeout_seconds)
+            if not cleaned and not cancelled:
+                raise ProviderCleanupError("Claude Code cleanup did not finish")
 
         if result_message is None or not init_seen:
             raise ProviderCleanupError("Claude Code ended without a terminal result")

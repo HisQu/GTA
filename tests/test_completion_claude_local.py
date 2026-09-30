@@ -10,7 +10,11 @@ from unittest.mock import AsyncMock, patch
 from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
 from gta.completion import CompletionRequest, Message
-from gta.completion.errors import InvalidRequestError, ProviderCleanupError
+from gta.completion.errors import (
+    InvalidRequestError,
+    ProviderCleanupError,
+    UnavailableError,
+)
 from gta.completion.local import (
     ClaudeLocalAdapter,
     LocalCliStatus,
@@ -213,6 +217,80 @@ class ClaudeLocalAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Developer instruction", client.sent)
         self.assertIn("User question", client.sent)
 
+    async def test_probe_read_deadline_cleans_client_without_prompt(self) -> None:
+        class HangingRead(FakeClient):
+            async def get_server_info(self):
+                await asyncio.Event().wait()
+
+        client = HangingRead(None)
+        with (
+            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()),
+            patch("gta.completion.local.claude.shutil.which", return_value="claude.exe"),
+            patch("claude_agent_sdk.ClaudeSDKClient", return_value=client),
+        ):
+            observed = await asyncio.wait_for(probe_claude_capability(init_timeout_seconds=0.01), 1)
+        self.assertEqual(observed.capability_state, "unverified")
+        self.assertEqual(observed.reason_code, "capability_probe_failed")
+        self.assertTrue(client.closed)
+        self.assertIsNone(client.sent)
+
+    async def test_completion_model_info_deadline_is_before_submission(self) -> None:
+        class HangingRead(FakeClient):
+            async def get_server_info(self):
+                await asyncio.Event().wait()
+        client = HangingRead(None)
+        with (
+            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()),
+            patch("gta.completion.local.claude.shutil.which", return_value="claude.exe"),
+            patch("claude_agent_sdk.ClaudeSDKClient", return_value=client),
+        ):
+            with self.assertRaises(UnavailableError):
+                await asyncio.wait_for(ClaudeLocalAdapter(init_timeout_seconds=0.01).complete(request(), None), 1)
+        self.assertTrue(client.closed)
+        self.assertIsNone(client.sent)
+
+    async def test_cleanup_deadline_cannot_grant_readiness_or_leak_task(self) -> None:
+        cancelled = asyncio.Event()
+        class HangingClose(FakeClient):
+            async def disconnect(self):
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+        client = HangingClose(None)
+        tasks = asyncio.all_tasks()
+        with (
+            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()),
+            patch("gta.completion.local.claude.shutil.which", return_value="claude.exe"),
+            patch("claude_agent_sdk.ClaudeSDKClient", return_value=client),
+        ):
+            observed = await asyncio.wait_for(probe_claude_capability(cleanup_timeout_seconds=0.01), 1)
+        self.assertEqual(observed.capability_state, "unverified")
+        self.assertEqual(observed.reason_code, "capability_cleanup_failed")
+        self.assertEqual(observed.models, ())
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(asyncio.all_tasks(), tasks)
+
+    async def test_completion_cleanup_timeout_is_not_a_confirmed_success(self) -> None:
+        class HangingClose(FakeClient):
+            async def disconnect(self):
+                await asyncio.Event().wait()
+        client = HangingClose(None, messages=(
+            SystemMessage("init", {"tools": [], "mcp_servers": []}),
+            ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1,
+                          is_error=False, num_turns=1, session_id="private", result="OK"),
+        ))
+        with (
+            patch("gta.completion.local.claude.probe_local_cli", new_callable=AsyncMock, return_value=status()),
+            patch("gta.completion.local.claude.shutil.which", return_value="claude.exe"),
+            patch("claude_agent_sdk.ClaudeSDKClient", return_value=client),
+        ):
+            with self.assertRaises(ProviderCleanupError):
+                await asyncio.wait_for(ClaudeLocalAdapter(cleanup_timeout_seconds=0.01).complete(request(), None), 1)
+
     def test_timeout_must_be_positive(self) -> None:
         with self.assertRaises(ValueError):
             ClaudeLocalAdapter(init_timeout_seconds=0)
+        with self.assertRaises(ValueError):
+            ClaudeLocalAdapter(cleanup_timeout_seconds=0)
