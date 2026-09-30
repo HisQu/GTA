@@ -120,6 +120,14 @@ class Usage(ContractModel):
     cached_input_tokens: int | None = Field(default=None, ge=0)
 
 
+class RetainedSessionContext(ContractModel):
+    """Explicit provider retention for one caller-owned connection and stage."""
+
+    retention: Literal["provider"] = "provider"
+    connection_id: str = Field(min_length=1, max_length=120)
+    scope: str = Field(min_length=1, max_length=160)
+
+
 class CompletionRequest(ContractModel):
     schema_version: WireVersion = 1
 
@@ -130,6 +138,9 @@ class CompletionRequest(ContractModel):
     tools: tuple[ToolDefinition, ...] = ()
     tool_mode: ToolMode = "native"
     session: SessionState | None = None
+    session_context: RetainedSessionContext | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     max_output_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = None
 
@@ -142,6 +153,11 @@ class CompletionRequest(ContractModel):
 
     @model_validator(mode="after")
     def valid_session(self) -> CompletionRequest:
+        if self.session_context is not None:
+            from .capabilities import connection_capabilities
+
+            if not connection_capabilities(self.provider, self.connection_mode).supports_retained_sessions:
+                raise ValueError("Connection does not support retained provider sessions")
         if self.session is not None and (
             self.session.provider,
             self.session.model,

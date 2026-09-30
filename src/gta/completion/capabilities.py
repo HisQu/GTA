@@ -14,6 +14,7 @@ class ConnectionCapabilities:
     supported: bool | None
     supports_temperature: bool | None
     supports_max_output_tokens: bool | None = None
+    supports_retained_sessions: bool = False
 
 
 # Local names identify the CLI boundary, not a ready or installed executable.
@@ -52,4 +53,5 @@ def connection_capabilities(provider: str, connection_mode: ConnectionMode) -> C
         supported=connection_mode in modes if modes is not None else None,
         supports_temperature=_TEMPERATURE_SUPPORT.get((provider, connection_mode)),
         supports_max_output_tokens=_OUTPUT_CAP_SUPPORT.get((provider, connection_mode)),
+        supports_retained_sessions=(provider, connection_mode) == ("openai", "api"),
     )

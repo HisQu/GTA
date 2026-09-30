@@ -74,7 +74,7 @@ pass `Credentials(api_key=...)` separately to `complete`; credentials never appe
 in the serialized request. Only KISSKI accepts an explicitly supplied compatible
 `base_url`. Anthropic requires the optional `gta[anthropic]` installation.
 
-OpenAI uses Responses with `store=False`. KISSKI uses Chat Completions; Gemini and
+OpenAI uses Responses with `store=False` by default. KISSKI uses Chat Completions; Gemini and
 Anthropic use their official asynchronous SDKs. Each call owns and closes its SDK
 client, including cancellation paths; clients are not cached by API key. SDK
 retries are disabled, and the service is the only immediate retry owner.
@@ -190,8 +190,19 @@ Every request contains the full ordered transcript. A response message can carry
 identity-bound opaque `provider_state`: OpenAI ordered output/encrypted reasoning,
 or Gemini content/thought signatures. Persist this with the message and leave its
 interpretation to GTA. This data can be necessary for correct native tool replay;
-it is different from the optional request `session` cursor. Resume optimization is
-not implemented. Emulation starts from the text transcript and discards native
+it is different from the optional request `session` cursor. OpenAI API callers can
+explicitly opt into provider retention with `RetainedSessionContext(connection_id=..., scope=...)`.
+This sets `store=True`; OpenAI's application-state retention applies. The adapter
+returns a cursor only for an actually stored, completed response, binds it to the
+exact message prefix, tools/settings, connection/stage scope and private credential
+values, and sends only new input after verifying that retained response still exists.
+Known missing responses fall back before inference; uncertain submitted calls never
+trigger a second inference. New adapters or changed context replay all supplied messages.
+Cursors are transient optimizations, not authoritative history. Previous chain input
+remains billed; smaller submitted payload does not establish billing savings. See
+[conversation state](https://developers.openai.com/api/docs/guides/conversation-state) and
+[provider retention](https://developers.openai.com/api/docs/guides/your-data).
+Emulation starts from the text transcript and discards retention, cursors and native
 state. Unknown wire versions and state for another provider/model/mode are rejected.
 
 Use one `CompletionLimiter` shared by all services in a worker event loop. Its

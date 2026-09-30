@@ -61,6 +61,7 @@ def render_emulated_request(request: CompletionRequest) -> CompletionRequest:
             "tools": (),
             "tool_mode": "native",
             "session": None,
+            "session_context": None,
         }
     )
 
