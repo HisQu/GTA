@@ -36,6 +36,7 @@ from .service import (
     CompletionService,
     Credentials,
     RetryPolicy,
+    shared_limiter,
 )
 
 __all__ = [
@@ -71,4 +72,5 @@ __all__ = [
     "estimate_tokens",
     "request_from_dict",
     "response_from_dict",
+    "shared_limiter",
 ]

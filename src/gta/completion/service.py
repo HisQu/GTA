@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -24,6 +25,7 @@ __all__ = [
     "CompletionService",
     "Credentials",
     "RetryPolicy",
+    "shared_limiter",
 ]
 
 
@@ -63,6 +65,23 @@ class CompletionLimiter:
         if key not in self._semaphores:
             self._semaphores[key] = asyncio.Semaphore(self.default_limit)
         return self._semaphores[key]
+
+
+_SHARED_LIMITERS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, CompletionLimiter
+] = weakref.WeakKeyDictionary()
+
+
+def shared_limiter() -> CompletionLimiter:
+    """The one limiter all services share on the running event loop.
+
+    Concurrent runs then share each provider's and model's concurrency cap.
+    """
+    loop = asyncio.get_running_loop()
+    limiter = _SHARED_LIMITERS.get(loop)
+    if limiter is None:
+        limiter = _SHARED_LIMITERS[loop] = CompletionLimiter()
+    return limiter
 
 
 class CompletionService:
