@@ -4,6 +4,7 @@ from .capabilities import ConnectionCapabilities, connection_capabilities
 from .errors import (
     AuthenticationError,
     ContextTooLongError,
+    DeadlineExceededError,
     GTAProviderError,
     InvalidRequestError,
     ProviderCleanupError,
@@ -18,6 +19,7 @@ from .models import (
     CompletionRuntimeFacts,
     Message,
     RetainedSessionContext,
+    SamplingSettings,
     SessionState,
     TokenEstimate,
     ToolCall,
@@ -27,6 +29,7 @@ from .models import (
     request_from_dict,
     response_from_dict,
 )
+from .policy import default_retry_policy
 from .service import (
     CompletionAdapter,
     CompletionLimiter,
@@ -46,6 +49,7 @@ __all__ = [
     "ConnectionCapabilities",
     "ContextTooLongError",
     "Credentials",
+    "DeadlineExceededError",
     "GTAProviderError",
     "InvalidRequestError",
     "Message",
@@ -55,6 +59,7 @@ __all__ = [
     "RateLimitedError",
     "RetainedSessionContext",
     "RetryPolicy",
+    "SamplingSettings",
     "SessionState",
     "TokenEstimate",
     "ToolCall",
@@ -62,6 +67,7 @@ __all__ = [
     "UnavailableError",
     "Usage",
     "connection_capabilities",
+    "default_retry_policy",
     "estimate_tokens",
     "request_from_dict",
     "response_from_dict",

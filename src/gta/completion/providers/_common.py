@@ -119,6 +119,18 @@ def retry_after(error: Exception) -> float | None:
             return None
 
 
+def client_timeout(value: float) -> float:
+    """The SDK-level ceiling; CompletionService enforces the effective limit."""
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError("client_timeout_seconds must be positive and finite")
+    return float(value)
+
+
 def translate_error(
     error: Exception, *, provider: str, model: str, timeout_seconds: float
 ) -> GTAProviderError:

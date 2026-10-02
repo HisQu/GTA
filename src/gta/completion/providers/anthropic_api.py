@@ -8,9 +8,11 @@ from typing import Any
 
 from ..errors import GTAProviderError, InvalidRequestError, UnavailableError
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
+from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
+    client_timeout,
     close_provider_client,
     json_arguments,
     require_api,
@@ -35,7 +37,9 @@ class AnthropicAdapter:
         *,
         native_tools: bool = False,
         client_factory: Callable[..., Any] = _default_client,
+        client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
     ) -> None:
+        self.client_timeout_seconds = client_timeout(client_timeout_seconds)
         self.native_tools = native_tools
         self.client_factory = client_factory
 
@@ -112,7 +116,9 @@ class AnthropicAdapter:
             ]
         client = None
         try:
-            client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
+            client = self.client_factory(
+                api_key=key, max_retries=0, timeout=self.client_timeout_seconds
+            )
             raw = await client.messages.create(**params)
             text = "".join(block.text for block in raw.content if block.type == "text")
             calls = tuple(
@@ -154,7 +160,7 @@ class AnthropicAdapter:
                 error,
                 provider=request.provider,
                 model=request.model,
-                timeout_seconds=60.0,
+                timeout_seconds=self.client_timeout_seconds,
             ) from None
         finally:
             if client is not None:

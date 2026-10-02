@@ -21,9 +21,11 @@ from ..models import (
     ToolCall,
     Usage,
 )
+from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
+    client_timeout,
     close_provider_client,
     json_arguments,
     require_api,
@@ -96,7 +98,9 @@ class OpenAIAdapter:
         *,
         native_tools: bool = False,
         client_factory: Callable[..., Any] = _default_client,
+        client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
     ) -> None:
+        self.client_timeout_seconds = client_timeout(client_timeout_seconds)
         self.native_tools = native_tools
         self.client_factory = client_factory
         self._sessions = OpenAISessions()
@@ -114,7 +118,9 @@ class OpenAIAdapter:
         client = None
         submitted = False
         try:
-            client = self.client_factory(api_key=key, max_retries=0, timeout=60.0)
+            client = self.client_factory(
+                api_key=key, max_retries=0, timeout=self.client_timeout_seconds
+            )
             cursor = self._sessions.continuation(request, credentials)
             previous_id, offset = await _retained_prefix(client, cursor)
             params: dict[str, Any] = {
@@ -170,7 +176,7 @@ class OpenAIAdapter:
                 error,
                 provider=request.provider,
                 model=request.model,
-                timeout_seconds=60.0,
+                timeout_seconds=self.client_timeout_seconds,
             )
             if submitted and request.session_context is not None and isinstance(
                 translated, (UnavailableError, ProviderRequestTimeoutError),
