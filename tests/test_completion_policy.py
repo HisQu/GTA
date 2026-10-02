@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gta.completion import (
+    CompletionLimiter,
     CompletionRequest,
     CompletionResponse,
     CompletionService,
@@ -23,6 +24,7 @@ from gta.completion import (
     RetryPolicy,
     UnavailableError,
     default_retry_policy,
+    shared_limiter,
 )
 from gta.completion.providers import (
     API_ADAPTERS,
@@ -137,6 +139,47 @@ class FactoryTests(unittest.TestCase):
             create_api_completion_service("unknown")
         with self.assertRaises(ValueError):
             KISSKIAdapter(client_timeout_seconds=float("nan"))
+
+
+class SharedLimiterAndWrapTests(unittest.IsolatedAsyncioTestCase):
+    async def test_services_on_one_loop_share_a_limiter_unless_given_their_own(self):
+        first = create_api_completion_service("kisski")
+        second = create_api_completion_service("openai")
+        self.assertIs(first.limiter, second.limiter)
+        self.assertIs(first.limiter, shared_limiter())
+        own = CompletionLimiter(2)
+        self.assertIs(create_api_completion_service("kisski", limiter=own).limiter, own)
+
+    async def test_wrap_puts_the_callers_adapter_around_gtas_and_is_closed(self):
+        events = []
+
+        class Wrapper:
+            def __init__(self, inner):
+                self.inner = inner
+
+            async def complete(self, req, credentials):
+                events.append("before")
+                return await self.inner.complete(req, credentials)
+
+            async def close(self):
+                events.append("closed")
+                await self.inner.close()
+
+        service = create_api_completion_service("kisski", wrap=Wrapper)
+        self.assertIsInstance(service.adapter, Wrapper)
+        self.assertIsInstance(service.adapter.inner, KISSKIAdapter)
+        await service.close()
+        self.assertEqual(events, ["closed"])
+
+
+class SeparateLoopTests(unittest.TestCase):
+    def test_each_event_loop_gets_its_own_shared_limiter(self):
+        async def current():
+            return shared_limiter()
+
+        self.assertIsNot(asyncio.run(current()), asyncio.run(current()))
+        # Without a running loop the factory still works, with a service-local limiter.
+        self.assertIsNotNone(create_api_completion_service("kisski").limiter)
 
 
 class KisskiSamplingTests(unittest.IsolatedAsyncioTestCase):

@@ -6,7 +6,12 @@ from collections.abc import Callable
 
 from ..errors import InvalidRequestError
 from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS, RetryPolicy
-from ..service import CompletionAdapter, CompletionLimiter, CompletionService
+from ..service import (
+    CompletionAdapter,
+    CompletionLimiter,
+    CompletionService,
+    shared_limiter,
+)
 from .anthropic_api import AnthropicAdapter
 from .gemini_api import GeminiAdapter
 from .openai_compatible import KISSKIAdapter
@@ -26,17 +31,28 @@ def create_api_completion_service(
     policy: RetryPolicy | None = None,
     limiter: CompletionLimiter | None = None,
     client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
+    wrap: Callable[[CompletionAdapter], CompletionAdapter] | None = None,
 ) -> CompletionService:
     """One API provider's service; callers never pick adapter classes.
 
-    Without ``policy`` GTA applies its default for each request's provider. The
-    optional arguments let a caller override GTA's transport defaults.
+    Without ``policy`` GTA applies its default for each request's provider, and
+    without ``limiter`` every service on the running event loop shares one
+    concurrency limiter. ``policy``, ``limiter`` and ``client_timeout_seconds``
+    override GTA's transport defaults. ``wrap`` lets a caller put its own adapter
+    (metering, access checks) around GTA's adapter; the service calls and closes
+    the wrapper, which must delegate to the adapter it received.
     """
     factory = API_ADAPTERS.get(provider)
     if factory is None:
         raise InvalidRequestError(f"No API adapter for provider {provider!r}")
+    adapter = factory(client_timeout_seconds=client_timeout_seconds)
+    if limiter is None:
+        try:
+            limiter = shared_limiter()
+        except RuntimeError:
+            limiter = None  # no running loop: the service gets its own limiter
     return CompletionService(
-        factory(client_timeout_seconds=client_timeout_seconds),
+        wrap(adapter) if wrap is not None else adapter,
         limiter=limiter,
         policy=policy,
     )
