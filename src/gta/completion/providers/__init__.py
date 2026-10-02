@@ -1,8 +1,52 @@
 """API completion adapters; credentials and SDK clients are scoped to one call."""
 
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from ..errors import InvalidRequestError
+from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS, RetryPolicy
+from ..service import CompletionAdapter, CompletionLimiter, CompletionService
 from .anthropic_api import AnthropicAdapter
 from .gemini_api import GeminiAdapter
 from .openai_compatible import KISSKIAdapter
 from .openai_responses import OpenAIAdapter
 
-__all__ = ["AnthropicAdapter", "GeminiAdapter", "KISSKIAdapter", "OpenAIAdapter"]
+API_ADAPTERS: dict[str, Callable[..., CompletionAdapter]] = {
+    "anthropic": AnthropicAdapter,
+    "google": GeminiAdapter,
+    "kisski": KISSKIAdapter,
+    "openai": OpenAIAdapter,
+}
+
+
+def create_api_completion_service(
+    provider: str,
+    *,
+    policy: RetryPolicy | None = None,
+    limiter: CompletionLimiter | None = None,
+    client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
+) -> CompletionService:
+    """One API provider's service; callers never pick adapter classes.
+
+    Without ``policy`` GTA applies its default for each request's provider. The
+    optional arguments let a caller override GTA's transport defaults.
+    """
+    factory = API_ADAPTERS.get(provider)
+    if factory is None:
+        raise InvalidRequestError(f"No API adapter for provider {provider!r}")
+    return CompletionService(
+        factory(client_timeout_seconds=client_timeout_seconds),
+        limiter=limiter,
+        policy=policy,
+    )
+
+
+__all__ = [
+    "API_ADAPTERS",
+    "AnthropicAdapter",
+    "GeminiAdapter",
+    "KISSKIAdapter",
+    "OpenAIAdapter",
+    "create_api_completion_service",
+]

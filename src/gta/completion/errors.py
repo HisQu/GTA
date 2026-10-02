@@ -19,6 +19,12 @@ class ContextTooLongError(InvalidRequestError):
     code = "context_too_long"
 
 
+class DeadlineExceededError(ProviderRequestTimeoutError):
+    """The caller's own deadline ended the call before the provider answered."""
+
+    code = "deadline_exceeded"
+
+
 class UnavailableError(GTAProviderError):
     code = "unavailable"
 

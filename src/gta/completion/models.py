@@ -214,6 +214,14 @@ class CompletionRuntimeFacts(ContractModel):
         return self
 
 
+class SamplingSettings(ContractModel):
+    """Sampling values an adapter actually sent, so a caller can record and repeat them."""
+
+    temperature: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    top_p: float | None = Field(default=None, exclude_if=lambda value: value is None)
+    source: Literal["request", "model_default"]
+
+
 class CompletionResponse(ContractModel):
     schema_version: WireVersion = 1
 
@@ -224,6 +232,7 @@ class CompletionResponse(ContractModel):
     provider_model: str | None = None
     request_id: str | None = None
     runtime_facts: CompletionRuntimeFacts | None = Field(default=None, exclude_if=lambda value: value is None)
+    sampling: SamplingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_response(self) -> CompletionResponse:

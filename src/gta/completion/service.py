@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import dataclass
 from typing import Protocol
 
 from typing_extensions import Self
 
 from .errors import (
+    DeadlineExceededError,
     InvalidRequestError,
     ProviderRequestTimeoutError,
     RateLimitedError,
     UnavailableError,
 )
 from .models import CompletionRequest, CompletionResponse
+from .policy import RetryPolicy, default_retry_policy, validate_deadline
+
+__all__ = [
+    "CompletionAdapter",
+    "CompletionLimiter",
+    "CompletionService",
+    "Credentials",
+    "RetryPolicy",
+]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -32,33 +41,6 @@ class CompletionAdapter(Protocol):
         self, request: CompletionRequest, credentials: Credentials | None
     ) -> CompletionResponse: ...
     async def close(self) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class RetryPolicy:
-    max_attempts: int = 3
-    timeout_seconds: float = 60.0
-    initial_delay_seconds: float = 0.25
-    max_delay_seconds: float = 4.0
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.max_attempts) is not int
-            or self.max_attempts < 1
-            or not isinstance(self.timeout_seconds, (int, float))
-            or isinstance(self.timeout_seconds, bool)
-            or not math.isfinite(self.timeout_seconds)
-            or self.timeout_seconds <= 0
-        ):
-            raise ValueError("Retry attempts and timeout must be positive")
-        if any(
-            not isinstance(v, (int, float))
-            or isinstance(v, bool)
-            or not math.isfinite(v)
-            or v < 0
-            for v in (self.initial_delay_seconds, self.max_delay_seconds)
-        ):
-            raise ValueError("Retry delays must be non-negative")
 
 
 class CompletionLimiter:
@@ -93,31 +75,68 @@ class CompletionService:
     ) -> None:
         self.adapter = adapter
         self.limiter = limiter if limiter is not None else CompletionLimiter()
-        self.policy = policy if policy is not None else RetryPolicy()
+        # None means GTA's default for each request's provider and connection mode.
+        self.policy = policy
         self._closed = False
 
+    def policy_for(self, request: CompletionRequest) -> RetryPolicy:
+        """The explicit override, or GTA's default for this request."""
+        if self.policy is not None:
+            return self.policy
+        return default_retry_policy(request.provider, request.connection_mode)
+
     async def complete(
-        self, request: CompletionRequest, credentials: Credentials | None = None
+        self,
+        request: CompletionRequest,
+        credentials: Credentials | None = None,
+        *,
+        deadline_seconds: float | None = None,
     ) -> CompletionResponse:
+        """Complete within GTA's policy and, if given, the caller's own deadline."""
         if self._closed:
             raise RuntimeError("CompletionService is closed")
         if not isinstance(request, CompletionRequest):
             raise TypeError("request must be CompletionRequest")
+        validate_deadline(deadline_seconds)
+        policy = self.policy_for(request)
+        total = policy.timeout_seconds
+        caller_bound = deadline_seconds is not None and deadline_seconds < total
+        if deadline_seconds is not None:
+            total = min(total, deadline_seconds)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + total
 
-        deadline = asyncio.get_running_loop().time() + self.policy.timeout_seconds
+        def timed_out() -> ProviderRequestTimeoutError:
+            error = DeadlineExceededError if caller_bound else ProviderRequestTimeoutError
+            return error(
+                provider=request.provider, model=request.model, timeout_seconds=total
+            )
+
+        async def attempt(candidate_request: CompletionRequest) -> CompletionResponse:
+            limit = policy.request_timeout_seconds
+            if limit is None or deadline - loop.time() <= limit:
+                return await self.adapter.complete(candidate_request, credentials)
+            try:
+                return await asyncio.wait_for(
+                    self.adapter.complete(candidate_request, credentials), limit
+                )
+            except asyncio.TimeoutError as error:
+                raise ProviderRequestTimeoutError(
+                    provider=request.provider,
+                    model=request.model,
+                    timeout_seconds=limit,
+                ) from error
 
         async def run(
             candidate_request: CompletionRequest = request,
         ) -> CompletionResponse:
-            delay = self.policy.initial_delay_seconds
-            for attempt in range(self.policy.max_attempts):
+            delay = policy.initial_delay_seconds
+            for number in range(policy.max_attempts):
                 try:
                     async with self.limiter.semaphore(
                         candidate_request.provider, candidate_request.model
                     ):
-                        response = await self.adapter.complete(
-                            candidate_request, credentials
-                        )
+                        response = await attempt(candidate_request)
                     if not isinstance(response, CompletionResponse):
                         raise InvalidRequestError(
                             "Adapter must return CompletionResponse"
@@ -149,18 +168,18 @@ class CompletionService:
                         )
                     return response
                 except (RateLimitedError, UnavailableError) as error:
-                    if attempt + 1 == self.policy.max_attempts:
+                    if number + 1 == policy.max_attempts:
                         raise
                     wait = (
                         error.retry_after
                         if isinstance(error, RateLimitedError)
                         and error.retry_after is not None
-                        else min(delay, self.policy.max_delay_seconds)
+                        else min(delay, policy.max_delay_seconds)
                     )
-                    if wait > deadline - asyncio.get_running_loop().time():
+                    if wait > deadline - loop.time():
                         raise
                     await asyncio.sleep(wait)
-                    delay = min(delay * 2, self.policy.max_delay_seconds)
+                    delay = min(delay * 2, policy.max_delay_seconds)
             raise AssertionError("Unreachable retry state")
 
         try:
@@ -170,13 +189,9 @@ class CompletionService:
                 operation = complete_emulated(request, run)
             else:
                 operation = run()
-            return await asyncio.wait_for(operation, self.policy.timeout_seconds)
+            return await asyncio.wait_for(operation, total)
         except asyncio.TimeoutError as error:
-            raise ProviderRequestTimeoutError(
-                provider=request.provider,
-                model=request.model,
-                timeout_seconds=self.policy.timeout_seconds,
-            ) from error
+            raise timed_out() from error
 
     async def close(self) -> None:
         if not self._closed:

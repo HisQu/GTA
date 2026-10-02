@@ -15,9 +15,11 @@ from ..models import (
     ToolCall,
     Usage,
 )
+from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
+    client_timeout,
     close_provider_client,
     json_arguments,
     require_api,
@@ -39,7 +41,9 @@ class GeminiAdapter:
         *,
         native_tools: bool = False,
         client_factory: Callable[..., Any] = _default_client,
+        client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
     ) -> None:
+        self.client_timeout_seconds = client_timeout(client_timeout_seconds)
         self.native_tools = native_tools
         self.client_factory = client_factory
 
@@ -60,7 +64,7 @@ class GeminiAdapter:
             client = self.client_factory(
                 api_key=key,
                 http_options=types.HttpOptions(
-                    retry_options=types.HttpRetryOptions(attempts=1), timeout=60_000
+                    retry_options=types.HttpRetryOptions(attempts=1), timeout=int(self.client_timeout_seconds * 1000)
                 ),
             )
             system = "\n\n".join(
@@ -202,7 +206,7 @@ class GeminiAdapter:
                 error,
                 provider=request.provider,
                 model=request.model,
-                timeout_seconds=60.0,
+                timeout_seconds=self.client_timeout_seconds,
             ) from None
         finally:
             if client is not None:

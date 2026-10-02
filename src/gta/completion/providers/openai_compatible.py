@@ -6,12 +6,24 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from gta.model_definitions import DEFAULT_KISSKI_BASE_URL
+from gta.model_definitions import (
+    DEFAULT_KISSKI_BASE_URL,
+    get_kisski_chat_completion_params,
+)
 
-from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
+from ..models import (
+    CompletionRequest,
+    CompletionResponse,
+    Message,
+    SamplingSettings,
+    ToolCall,
+    Usage,
+)
+from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
 from ..service import Credentials
 from ._common import (
+    client_timeout,
     close_provider_client,
     json_arguments,
     require_api,
@@ -28,6 +40,28 @@ def _default_client(**kwargs: Any) -> Any:
     return AsyncOpenAI(**kwargs)
 
 
+def sampling_params(request: CompletionRequest) -> dict[str, Any]:
+    """The request's temperature, or GTA's KISSKI defaults for this model."""
+    if request.temperature is not None:
+        return {"temperature": request.temperature}
+    defaults = get_kisski_chat_completion_params(request.model)
+    return {
+        key: defaults[key]
+        for key in ("temperature", "top_p", "extra_body")
+        if key in defaults
+    }
+
+
+def kisski_sampling(request: CompletionRequest) -> SamplingSettings:
+    params = sampling_params(request)
+    top_p = params.get("top_p")
+    return SamplingSettings(
+        temperature=float(params["temperature"]),
+        top_p=float(top_p) if isinstance(top_p, (int, float)) else None,
+        source="request" if request.temperature is not None else "model_default",
+    )
+
+
 class KISSKIAdapter:
     """One-call clients avoid cross-user credential or session sharing."""
 
@@ -36,7 +70,9 @@ class KISSKIAdapter:
         *,
         native_tools: bool = False,
         client_factory: Callable[..., Any] = _default_client,
+        client_timeout_seconds: float = CLIENT_TIMEOUT_CEILING_SECONDS,
     ) -> None:
+        self.client_timeout_seconds = client_timeout(client_timeout_seconds)
         self.provider = "kisski"
         self.native_tools = native_tools
         self.client_factory = client_factory
@@ -51,7 +87,7 @@ class KISSKIAdapter:
         client_args: dict[str, Any] = {
             "api_key": key,
             "max_retries": 0,
-            "timeout": 60.0,
+            "timeout": self.client_timeout_seconds,
         }
         client_args["base_url"] = credentials.base_url or KISSKI_BASE_URL
         client = None
@@ -84,8 +120,8 @@ class KISSKIAdapter:
             params: dict[str, Any] = {"model": request.model, "messages": messages}
             if request.max_output_tokens is not None:
                 params["max_tokens"] = request.max_output_tokens
-            if request.temperature is not None:
-                params["temperature"] = request.temperature
+            sampling = kisski_sampling(request)
+            params.update(sampling_params(request))
             if request.tools:
                 params["tools"] = [
                     {
@@ -126,6 +162,7 @@ class KISSKIAdapter:
                 finish_reason=choice.finish_reason,
                 provider_model=getattr(raw, "model", None),
                 request_id=getattr(raw, "_request_id", None),
+                sampling=sampling,
             )
         except Exception as error:
             from ..errors import GTAProviderError
@@ -136,7 +173,7 @@ class KISSKIAdapter:
                 error,
                 provider=request.provider,
                 model=request.model,
-                timeout_seconds=60.0,
+                timeout_seconds=self.client_timeout_seconds,
             ) from None
         finally:
             if client is not None:
