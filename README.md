@@ -38,6 +38,8 @@ python -m venv .venv
 source .venv/bin/activate  # Linux/Mac
 # oder
 .venv\Scripts\activate     # Windows
+
+
 ```
 
 ### 3. Installation (Editable Mode)
