@@ -4,6 +4,7 @@ import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 project_root = Path(__file__).resolve().parent.parent
@@ -19,6 +20,7 @@ except ImportError:
     sys.modules["dotenv"] = dotenv_stub
 
 from gta.AssistantAPI.assistant_api import AssistantAPIClient  # noqa: E402
+from gta.AssistantAPI.codex_assistant_impl import CodexAssistantImplementation  # noqa: E402
 from gta.AssistantAPI.run_result import RunResult  # noqa: E402
 
 
@@ -97,7 +99,16 @@ class TestAssistantRunResultContract(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(hasattr(completed_run, "id"))
                 self.assertTrue(hasattr(completed_run, "status"))
                 self.assertEqual(completed_run.status, completed_run.get("status"))
+            
+            AssistantAPIClient(model_name_for_creation="Harness-GPT-6.1-Sol")
 
+            with patch.object(
+                CodexAssistantImplementation,
+                "_send",
+                AsyncMock(return_value="hello from codex"),
+                ):
+                run_id = await client.start_run("hello")
+                result = await client.wait_for_run_completion()
 
 class TestRunResultDictCompatibility(unittest.TestCase):
     def test_missing_dict_key_raises_keyerror(self) -> None:

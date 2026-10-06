@@ -29,7 +29,7 @@ class CodexChatImplementation:
         self._history: list[dict[str, Any]] = []
     
     def _find_codex_cli(self) -> str:
-        configured = os.environ.get("CODEX_HARNESS_CLI")
+        configured = os.environ.get("GTA_CODEX_COMMAND")
 
         if configured:
             path = Path(configured).expanduser().resolve()
