@@ -7,25 +7,129 @@ import os
 from typing import Any, Optional
 from google.genai import types
 from datetime import datetime, timezone
-from codex_harness import run_codex
+from dotenv import load_dotenv
+from pathlib import Path
 
+load_dotenv()
 logger = logging.getLogger(__name__)
-
 
 class CodexChatImplementation:
     def __init__(
         self,
         *,
-        model_name: str = "codex-harness",
+        model_name: str = "",
         max_retries: int = 1,
-        retry_max_wait: float = 60.0,
         prompt: str = "",
+        retry_max_wait: float = 11.0,
     ) -> None:
         self.model_name = model_name
         self.max_retries = max_retries
-        self.retry_max_wait = retry_max_wait
         self.prompt = prompt
+        self.retry_max_wait = retry_max_wait
         self._history: list[dict[str, Any]] = []
+    
+    def _find_codex_cli(self) -> str:
+        configured = os.environ.get("CODEX_HARNESS_CLI")
+
+        if configured:
+            path = Path(configured).expanduser().resolve()
+
+            if not path.is_file():
+                raise RuntimeError(
+                    f"Configured Codex Harness CLI does not exist: {path}"
+                )
+
+            return str(path)
+
+        cli = shutil.which("codex-harness")
+
+        if cli:
+            return cli
+
+        raise RuntimeError(
+            "codex-harness was not found. "
+            "Install the Codex-Harness npm package first."
+        )
+
+    async def _run_codex(
+        self,
+        *,
+        input: str,
+        model: Optional[str] = None,
+        enabledTools: Optional[list[str]] = None,
+        requestPrompt: str = "",
+        ) -> dict[str, str]:
+
+        if not model:
+            model = "gpt-5.6-terra"
+
+        if enabledTools is None:
+            enabledTools = []
+
+        cli = self._find_codex_cli()
+
+        request = {
+            "input": input,
+            "config": {
+                "model": model,
+                "enabledTools": enabledTools,
+                "requestPrompt": requestPrompt,
+            },
+        }
+
+        process = await asyncio.create_subprocess_exec(
+            cli,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stdout, stderr = await process.communicate(
+            (json.dumps(request) + "\n").encode("utf-8")
+        )
+
+        if process.returncode != 0:
+            raise RuntimeError(
+                f"Codex process failed with exit code {process.returncode}: "
+                f"{stderr.decode('utf-8', errors='replace')}"
+            )
+
+        raw = stdout.decode(
+            "utf-8",
+            errors="replace",
+        ).strip()
+
+        if not raw:
+            return {
+                "status": "error",
+                "message": "Codex returned empty stdout.",
+            }
+
+        response = json.loads(raw)
+
+        if response.get("status") == "success":
+            return {
+                "status": "success",
+                "output": response.get("output", ""),
+            }
+
+        error_payload = response.get("error")
+
+        if isinstance(error_payload, dict):
+            message = error_payload.get(
+                "message",
+                "Unknown error",
+            )
+        else:
+            message = response.get(
+                "message",
+                "Unknown error",
+            )
+
+        return {
+            "status": "error",
+            "message": message,
+        }
 
     def _record(self, role: str, content: str) -> None:
             self._history.append(
@@ -49,8 +153,8 @@ class CodexChatImplementation:
             ))
         return contents
 
-    async def send_message(self, text: str) -> str:
-        result = await run_codex(input = text)
+    async def send_message(self, text: str, model: Optional[str] = None, enabledTools: Optional[list[str]] = None, requestPrompt: str = "") -> str:
+        result = await self._run_codex(input = text, model = model, enabledTools = enabledTools, requestPrompt = requestPrompt)
         if result["status"] != "success":
             raise RuntimeError(f"Codex error for prompt {text}: {result['message']}")
         return result["output"]

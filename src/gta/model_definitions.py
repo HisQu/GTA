@@ -245,7 +245,8 @@ _KISSKI_MODELS_FULL: dict[str, str] = {
 }
 
 _CODEX_MODELS_FULL: dict[str, str] = {
-    "codex-harness": "codex-harness",
+    "Harness-GPT-5.6-Terra": "gpt-5.6-terra",
+    "Harness-GPT-6.1-Sol": "gpt-6.1-sol",
 }
 # -----------------------------------------------------------------------------
 # SHORT NAMES / ALIASES
