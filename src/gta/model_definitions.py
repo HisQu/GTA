@@ -147,7 +147,13 @@ def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
         
     Returns:
         A tuple of (model, provider), without static model validation.
+        
+    Errors:
+        Raises ValueError if the provider does not belong to the supported providers.
     """
     if provider not in Provider.__args__:
         raise ValueError(f"Invalid provider: {provider}. Must be one of {Provider.__args__}")
+
+    if provider == "google" and model.startswith("gemini-"):
+        model = f"models/{model}"
     return model, provider

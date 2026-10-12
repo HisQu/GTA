@@ -15,19 +15,19 @@ from openai import AsyncOpenAI
 from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
+    Provider,
     get_kisski_api_key,
     get_kisski_base_url,
     resolve_model_api,
 )
 
 CapabilitySource = Literal["live", "static", "unknown"]
-ProviderType = Literal["openai", "google", "kisski"]
 
 
 @dataclass(slots=True)
 class ModelCapabilities:
     model_name: str
-    provider: ProviderType
+    provider: Provider
     context_window_tokens: Optional[int]
     max_output_tokens: Optional[int]
     supports_tools: bool | None
@@ -86,7 +86,7 @@ _KISSKI_200K_128K_OUT = (200_000, 128_000, False)
 _KISSKI_256K = (262_144, 65_536, False)
 _KISSKI_256K_82K_OUT = (262_144, 81_920, False)
 
-_STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional[int], Optional[bool]]]] = {
+_STATIC_CAPABILITIES: dict[Provider, dict[str, tuple[Optional[int], Optional[int], Optional[bool]]]] = {
     "openai": {
         "o3-mini": (200_000, 100_000, True),
         "gpt-4o": (128_000, 16_384, True),
@@ -138,7 +138,7 @@ _STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional
 
 def _to_model_capabilities(
     model_name: str,
-    provider: ProviderType,
+    provider: Provider,
     source: CapabilitySource,
     raw: tuple[Optional[int], Optional[int], Optional[bool]],
 ) -> ModelCapabilities:
@@ -196,7 +196,7 @@ async def _fetch_gemini_live_capabilities(model_name: str) -> Optional[ModelCapa
 
 def _static_model_capabilities(
     model_name: str,
-    provider: ProviderType,
+    provider: Provider,
 ) -> Optional[ModelCapabilities]:
     static_raw = _STATIC_CAPABILITIES[provider].get(model_name)
     if static_raw is None:
@@ -205,7 +205,7 @@ def _static_model_capabilities(
 
 
 def _unknown_model_capabilities(
-    model_name: str, provider: ProviderType, source: CapabilitySource = "unknown"
+    model_name: str, provider: Provider, source: CapabilitySource = "unknown"
 ) -> ModelCapabilities:
     supports_chat, supports_image_generation, supports_audio, gta_supported = _known_gta_support(model_name)
     return ModelCapabilities(
@@ -247,7 +247,7 @@ async def _fetch_kisski_live_capabilities(model_name: str) -> Optional[ModelCapa
 async def get_model_capabilities(
     model_name: str,
     *,
-    provider: ProviderType,
+    provider: Provider,
     prefer_live: bool = True,
 ) -> ModelCapabilities:
     resolved_model_name, provider = resolve_model_api(model_name, provider)
@@ -319,7 +319,7 @@ async def list_registered_model_capabilities(
         raise ValueError("max_concurrency must be a positive integer")
     errors: list[dict[str, str]] = []
     cache = _load_capability_cache(cache_path or _DEFAULT_CAPABILITY_CACHE_PATH, errors)
-    entries: list[tuple[ProviderType, str]] = []
+    entries: list[tuple[Provider, str]] = []
     for current_provider in ("openai", "google", "kisski"):
         try:
             available = await list_available_models(provider=current_provider)
@@ -388,18 +388,18 @@ async def list_registered_model_capabilities(
     return RegisteredModelCapabilities(models=[capability for capability in results if capability is not None], errors=errors, complete=not errors)
 
 
-async def list_available_models(provider: Optional[ProviderType] = None) -> dict[ProviderType, list[dict[str, Any]]]:
+async def list_available_models(provider: Optional[Provider] = None) -> dict[Provider, list[dict[str, Any]]]:
     """
     Lists model IDs available to the current API keys.
     """
-    providers: list[ProviderType]
+    providers: list[Provider]
     if provider is not None:
         resolve_model_api("", provider)
         providers = [provider]
     else:
-        providers = ["openai", "google", "kisski"]
+        providers = list(Provider.__args__)
 
-    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
+    result: dict[Provider, list[str]] = {"openai": [], "google": [], "kisski": []}
 
     if "openai" in providers:
         openai_key = os.getenv(OPENAI_API_KEY_ENV)
@@ -435,7 +435,7 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
 
     # Keep every provider model visible. The nested capability record lets a
     # caller decide what belongs in a Chat, Assistant, or admin UI.
-    records: dict[ProviderType, list[dict[str, Any]]] = {"openai": [], "google": [], "kisski": []}
+    records: dict[Provider, list[dict[str, Any]]] = {"openai": [], "google": [], "kisski": []}
     for current_provider, model_ids in result.items():
         for model_name in model_ids:
             capability_data = asdict(
@@ -460,8 +460,8 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
 #           supports_audio: bool, 
 #           gta_supported: bool}}]}
 async def list_available_model_details(
-    provider: Optional[ProviderType] = None,
-) -> dict[ProviderType, list[dict[str, Any]]]:
+    provider: Optional[Provider] = None,
+) -> dict[Provider, list[dict[str, Any]]]:
     """Backward-compatible alias for the detailed model listing."""
     return await list_available_models(provider=provider)
 

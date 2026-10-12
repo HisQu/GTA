@@ -81,9 +81,9 @@ class TestAssistantFallbackSelection(unittest.TestCase):
             )
 
         self.assertEqual(client.fallback_model, "gemini-2.5-flash")
-        self.assertEqual(client.resolved_fallback_model, "gemini-2.5-flash")
-        self.assertEqual(client.impl.pro_model_name, "gemini-2.5-pro")  # type: ignore[attr-defined]
-        self.assertEqual(client.impl.flash_model_name, "gemini-2.5-flash")  # type: ignore[attr-defined]
+        self.assertEqual(client.resolved_fallback_model, "models/gemini-2.5-flash")
+        self.assertEqual(client.impl.pro_model_name, "models/gemini-2.5-pro")  # type: ignore[attr-defined]
+        self.assertEqual(client.impl.flash_model_name, "models/gemini-2.5-flash")  # type: ignore[attr-defined]
 
     def test_explicit_fallback_is_passed_to_openai_implementation(self) -> None:
         with (
