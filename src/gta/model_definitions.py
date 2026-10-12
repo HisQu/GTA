@@ -1,5 +1,5 @@
 import os
-from typing import Literal
+from typing import Literal, cast
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
 GOOGLE_API_KEY_ENV = "GOOGLE_API_KEY"
@@ -14,6 +14,18 @@ DEFAULT_KISSKI_TIMEOUT_SECONDS = 360.0
 DEFAULT_KISSKI_TEMPERATURE = 0.0
 
 Provider = Literal["openai", "google", "kisski"]
+VALID_PROVIDERS: tuple[Provider, ...] = ("openai", "google", "kisski")
+
+
+def validate_provider(provider: str) -> Provider:
+    """Validate and return a supported provider identifier.
+
+    This is intentionally separate from model resolution so callers that only
+    accept a provider selection do not need to invent a placeholder model ID.
+    """
+    if provider not in VALID_PROVIDERS:
+        raise ValueError(f"Invalid provider: {provider}. Must be one of {VALID_PROVIDERS}")
+    return cast(Provider, provider)
 
 
 def get_kisski_api_key() -> str | None:
@@ -137,7 +149,7 @@ def get_kisski_chat_completion_params(model_name: str) -> dict[str, object]:
     return params
 
 
-def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
+def resolve_model_api(model: str, provider: str) -> tuple[str, Provider]:
     """
     Validate the provider and return the raw model ID unchanged.
 
@@ -151,8 +163,7 @@ def resolve_model_api(model: str, provider: Provider) -> tuple[str, Provider]:
     Errors:
         Raises ValueError if the provider does not belong to the supported providers.
     """
-    if provider not in Provider.__args__:
-        raise ValueError(f"Invalid provider: {provider}. Must be one of {Provider.__args__}")
+    provider = validate_provider(provider)
 
     if provider == "google" and model.startswith("gemini-"):
         model = f"models/{model}"

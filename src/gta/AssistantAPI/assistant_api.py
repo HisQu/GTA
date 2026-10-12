@@ -17,6 +17,7 @@ from gta.model_definitions import (
     GOOGLE_API_KEY_ENV,
     get_kisski_api_key,
     get_kisski_base_url,
+    validate_provider,
 )
 from gta.capabilities import (
     ModelCapabilities,
@@ -383,9 +384,8 @@ class AssistantAPIClient:
         return await _list_registered_model_capabilities(prefer_live=prefer_live)
 
     async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:
-        if provider not in (None, "openai", "google", "kisski"):
-            raise ValueError("provider must be one of: None, 'openai', 'google', 'kisski'")
-        return await _list_available_models(provider=provider)
+        validated_provider = validate_provider(provider) if provider is not None else None
+        return await _list_available_models(provider=validated_provider)
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from gta.model_definitions import (
     get_kisski_api_key,
     get_kisski_base_url,
     resolve_model_api,
+    validate_provider,
 )
 
 CapabilitySource = Literal["live", "static", "unknown"]
@@ -394,10 +395,9 @@ async def list_available_models(provider: Optional[Provider] = None) -> dict[Pro
     """
     providers: list[Provider]
     if provider is not None:
-        resolve_model_api("", provider)
-        providers = [provider]
+        providers = [validate_provider(provider)]
     else:
-        providers = list(Provider.__args__)
+        providers = ["openai", "google", "kisski"]
 
     result: dict[Provider, list[str]] = {"openai": [], "google": [], "kisski": []}
 
