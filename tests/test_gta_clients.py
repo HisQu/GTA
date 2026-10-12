@@ -155,7 +155,7 @@ else:
         provider = model_info["provider"]
         model_id = model_info["id"]
         # Sanitize model_id for a valid method name
-        sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
+        sanitized_model_id = model_id.replace('/', '_').replace('-', '_').replace('.', '_')
         test_method_name = f'test_{provider}_basic_{sanitized_model_id}'
         generated_function = _create_chat_api_basic_test(model_id, provider)
         setattr(TestChatAPIClient, test_method_name, generated_function)
@@ -284,7 +284,7 @@ else:
         provider = model_info["provider"]
         model_id = model_info["id"]
         # Sanitize model_id for a valid method name
-        sanitized_model_id = model_id.replace('-', '_').replace('.', '_')
+        sanitized_model_id = model_id.replace('/', '_').replace('-', '_').replace('.', '_')
         test_method_name = f'test_{provider}_assistant_lifecycle_{sanitized_model_id}'
         
         # Use the correct factory function here
