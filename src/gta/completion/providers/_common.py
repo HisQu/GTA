@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -131,6 +132,25 @@ def client_timeout(value: float) -> float:
     return float(value)
 
 
+# vLLM-based OpenAI-compatible servers (KISSKI, LM Studio) report their own token
+# count of a rejected prompt. Only these numbers are read, never the message text.
+_MEASURED_OVERFLOW = re.compile(
+    r"maximum context length is (?P<context>[\d,]+) tokens.*?"
+    r"prompt contains at least (?P<prompt>[\d,]+) input tokens",
+    flags=re.IGNORECASE | re.DOTALL,
+)
+
+
+def _measured_overflow(error: Exception, body: object) -> tuple[int, int] | None:
+    message = body.get("message") if isinstance(body, Mapping) else None
+    if not isinstance(message, str):
+        message = getattr(error, "message", None)
+    match = _MEASURED_OVERFLOW.search(message) if isinstance(message, str) else None
+    if match is None:
+        return None
+    return int(match["context"].replace(",", "")), int(match["prompt"].replace(",", ""))
+
+
 def translate_error(
     error: Exception, *, provider: str, model: str, timeout_seconds: float
 ) -> GTAProviderError:
@@ -158,6 +178,11 @@ def translate_error(
     if status in (400, 404, 413, 422) or "badrequest" in name or "notfound" in name:
         body = getattr(error, "body", None)
         code = body.get("code") if isinstance(body, Mapping) else None
+        measured = _measured_overflow(error, body)
+        if measured is not None:
+            return ContextTooLongError(
+                context_window_tokens=measured[0], prompt_tokens=measured[1],
+            )
         if status == 413 or code in (
             "context_length_exceeded",
             "context_window_exceeded",

@@ -1,5 +1,6 @@
 """Shared completion contract and async service."""
 
+from .budget import budgeted_request, output_budget, refit_after_overflow
 from .capabilities import ConnectionCapabilities, connection_capabilities
 from .errors import (
     AuthenticationError,
@@ -18,6 +19,8 @@ from .models import (
     CompletionResponse,
     CompletionRuntimeFacts,
     Message,
+    OutputBudget,
+    OutputBudgetPolicy,
     RetainedSessionContext,
     SamplingSettings,
     SessionState,
@@ -55,6 +58,8 @@ __all__ = [
     "InvalidRequestError",
     "Message",
     "MockAdapter",
+    "OutputBudget",
+    "OutputBudgetPolicy",
     "ProviderCleanupError",
     "ProviderRequestTimeoutError",
     "RateLimitedError",
@@ -67,9 +72,12 @@ __all__ = [
     "ToolDefinition",
     "UnavailableError",
     "Usage",
+    "budgeted_request",
     "connection_capabilities",
     "default_retry_policy",
     "estimate_tokens",
+    "output_budget",
+    "refit_after_overflow",
     "request_from_dict",
     "response_from_dict",
     "shared_limiter",

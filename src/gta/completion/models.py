@@ -120,6 +120,29 @@ class Usage(ContractModel):
     cached_input_tokens: int | None = Field(default=None, ge=0)
 
 
+class OutputBudgetPolicy(ContractModel):
+    """Measured inputs for fitting the output cap into the model's context window.
+
+    ``prompt_tokens`` must be a measurement (a provider token count or the
+    caller's tokenizer), never an estimate. A None value gives no window cap.
+    """
+
+    context_window_tokens: int | None = Field(default=None, ge=1)
+    prompt_tokens: int | None = Field(default=None, ge=0)
+    safety_margin_tokens: int = Field(default=1024, ge=0)
+
+
+class OutputBudget(ContractModel):
+    """How the output cap of one request was set, for the caller's records."""
+
+    effective_cap: int | None = Field(ge=1)
+    configured_cap: int | None = Field(ge=1)
+    context_window_tokens: int | None = Field(ge=1)
+    prompt_tokens: int | None = Field(ge=0)
+    safety_margin_tokens: int = Field(ge=0)
+    source: Literal["configured", "context_window", "provider_overflow", "none"]
+
+
 class RetainedSessionContext(ContractModel):
     """Explicit provider retention for one caller-owned connection and stage."""
 
@@ -143,6 +166,10 @@ class CompletionRequest(ContractModel):
     )
     max_output_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = None
+    # When set, the service caps output at what fits the window (gta.completion.budget).
+    output_budget: OutputBudgetPolicy | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     @field_validator("temperature")
     @classmethod
@@ -233,6 +260,8 @@ class CompletionResponse(ContractModel):
     request_id: str | None = None
     runtime_facts: CompletionRuntimeFacts | None = Field(default=None, exclude_if=lambda value: value is None)
     sampling: SamplingSettings | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The cap the service applied when it budgeted or refitted the request.
+    output_budget: OutputBudget | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_response(self) -> CompletionResponse:

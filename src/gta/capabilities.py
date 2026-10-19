@@ -118,6 +118,8 @@ _STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional
         "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
         "qwen3.6-27b": _KISSKI_256K,
         "qwen3.6-35b-a3b": _KISSKI_256K,
+        # LM Studio's ID for the same model on an OpenAI-compatible local server (#21).
+        "qwen/qwen3.6-27b": _KISSKI_256K,
     },
     "anthropic": {},
 }

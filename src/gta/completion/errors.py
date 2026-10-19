@@ -16,7 +16,21 @@ class InvalidRequestError(GTAProviderError):
 
 
 class ContextTooLongError(InvalidRequestError):
+    """The prompt and requested output do not fit the model's context window.
+
+    Where the provider reported them, ``context_window_tokens`` and
+    ``prompt_tokens`` are its own measurements; otherwise they are None.
+    """
+
     code = "context_too_long"
+
+    def __init__(
+        self, message: str = "Provider context limit exceeded", *,
+        context_window_tokens: int | None = None, prompt_tokens: int | None = None,
+    ) -> None:
+        self.context_window_tokens = context_window_tokens
+        self.prompt_tokens = prompt_tokens
+        super().__init__(message)
 
 
 class DeadlineExceededError(ProviderRequestTimeoutError):

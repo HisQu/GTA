@@ -9,14 +9,21 @@ from typing import Protocol
 
 from typing_extensions import Self
 
+from .budget import budgeted_request, refit_after_overflow
 from .errors import (
+    ContextTooLongError,
     DeadlineExceededError,
     InvalidRequestError,
     ProviderRequestTimeoutError,
     RateLimitedError,
     UnavailableError,
 )
-from .models import CompletionRequest, CompletionResponse
+from .models import (
+    CompletionRequest,
+    CompletionResponse,
+    OutputBudget,
+    OutputBudgetPolicy,
+)
 from .policy import RetryPolicy, default_retry_policy, validate_deadline
 
 __all__ = [
@@ -117,6 +124,9 @@ class CompletionService:
         if not isinstance(request, CompletionRequest):
             raise TypeError("request must be CompletionRequest")
         validate_deadline(deadline_seconds)
+        margin = (request.output_budget or OutputBudgetPolicy()).safety_margin_tokens
+        # A prompt that leaves no room for output fails here, before any provider call.
+        request, budget = budgeted_request(request)
         policy = self.policy_for(request)
         total = policy.timeout_seconds
         caller_bound = deadline_seconds is not None and deadline_seconds < total
@@ -150,6 +160,8 @@ class CompletionService:
             candidate_request: CompletionRequest = request,
         ) -> CompletionResponse:
             delay = policy.initial_delay_seconds
+            applied: OutputBudget | None = budget
+            refitted = False
             for number in range(policy.max_attempts):
                 try:
                     async with self.limiter.semaphore(
@@ -185,7 +197,19 @@ class CompletionService:
                         raise InvalidRequestError(
                             "Response message state identity does not match request"
                         )
+                    if applied is not None:
+                        response = response.model_copy(update={"output_budget": applied})
                     return response
+                except ContextTooLongError as error:
+                    # The provider rejected the request before generating, so one
+                    # refit from its own measurements cannot bill twice.
+                    refit = None if refitted else refit_after_overflow(
+                        candidate_request, error, safety_margin_tokens=margin,
+                    )
+                    if refit is None or number + 1 == policy.max_attempts:
+                        raise
+                    candidate_request, applied = refit
+                    refitted = True
                 except (RateLimitedError, UnavailableError) as error:
                     if number + 1 == policy.max_attempts:
                         raise
