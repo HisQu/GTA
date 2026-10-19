@@ -285,6 +285,14 @@ Die Assistant-Fassade wählt keinen automatischen Gemini-Fallback mehr.
 The additive `gta.completion` API and its four API adapters are documented in
 [the completion guide](docs/completion.md). It includes an offline example,
 explicit credentials, retry/deadline ownership and the later local-runner boundary.
+The guide also covers prompt caching and cache usage, streaming events, output
+budgets, responses cut off at the output limit, capability discovery with its
+persistent cache, the tool-use probe and route status.
+
+Non-Python callers run `gta serve --stdio`: JSON-RPC 2.0 over newline-delimited
+JSON, with a versioned contract exported by `gta schema export <dir>`. See
+[the stdio service](docs/stdio-service.md). The `dev` branch integrates open work;
+[its record](docs/dev-branch.md) lists what came from which pull request.
 The existing DMW/OPA/NER consumers require coordinated migration before changing
 their dependency pins.
 

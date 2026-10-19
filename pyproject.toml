@@ -39,6 +39,9 @@ local = [
     "claude-agent-sdk==0.2.159",
 ]
 
+[project.scripts]
+gta = "gta.cli:main"
+
 [project.urls]
 Repository = "https://gitlab.com/mephisto-jena/gta.git"
 

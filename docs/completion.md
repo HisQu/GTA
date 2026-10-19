@@ -86,6 +86,11 @@ Only codes, types, statuses and headers are read, plus message text where a
 provider documents no code (Anthropic spend limits, Gemini billing); no provider
 text reaches GTA's errors.
 
+## Non-Python callers
+
+`gta serve --stdio` serves this contract over JSON-RPC 2.0 on stdin and stdout; see
+[the stdio service](stdio-service.md).
+
 ## Ownership
 
 - GTA owns provider calls, wire translation, typed failures, bounded transport
