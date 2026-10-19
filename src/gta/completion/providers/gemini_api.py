@@ -102,6 +102,7 @@ def generate_content_args(request: CompletionRequest) -> dict[str, Any]:
     if system:
         config["system_instruction"] = system
     if request.tools:
+        # `ToolDefinition.strict` is OpenAI's switch; this adapter ignores it.
         config["tools"] = [types.Tool(function_declarations=[
             types.FunctionDeclaration(
                 name=tool.name, description=tool.description,

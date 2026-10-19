@@ -25,6 +25,7 @@ from ..models import (
     CompletionResponse,
     SamplingSettings,
     ToolCall,
+    ToolDefinition,
     Usage,
 )
 from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
@@ -97,6 +98,19 @@ def kisski_sampling(request: CompletionRequest) -> SamplingSettings:
     )
 
 
+def chat_tool(tool: ToolDefinition) -> dict[str, Any]:
+    """One function tool. ``strict`` goes in the function object only when the
+    caller set it; omitted, Chat Completions calls functions non-strictly."""
+    function: dict[str, Any] = {
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": json_arguments(tool.parameters),
+    }
+    if tool.strict is not None:
+        function["strict"] = tool.strict
+    return {"type": "function", "function": function}
+
+
 class KISSKIAdapter:
     """One-call clients avoid cross-user credential or session sharing."""
 
@@ -164,17 +178,7 @@ class KISSKIAdapter:
             sampling = kisski_sampling(request)
             params.update(sampling_params(request))
             if request.tools:
-                params["tools"] = [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": tool.name,
-                            "description": tool.description,
-                            "parameters": json_arguments(tool.parameters),
-                        },
-                    }
-                    for tool in request.tools
-                ]
+                params["tools"] = [chat_tool(tool) for tool in request.tools]
             chunks = await client.chat.completions.create(
                 **params, stream=True, stream_options={"include_usage": True})
             texts: list[str] = []

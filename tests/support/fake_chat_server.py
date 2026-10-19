@@ -3,7 +3,8 @@
 Model names choose the behaviour: ``fast`` streams "Hello"; ``slow`` streams one
 chunk and then holds the stream open until the client disconnects; ``broke``
 answers 429 with KISSKI's monthly quota exhausted; ``tooly`` calls whatever tool
-it is offered. ``GET /v1/models`` lists these models.
+it is offered. ``GET /v1/models`` lists these models. ``tools_sent`` records the
+``tools`` of every completion request, or ``None`` when it had none.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ class FakeChatServer:
     def __init__(self) -> None:
         self.disconnected = threading.Event()
         self.authorizations: list[str] = []
+        self.tools_sent: list[Any] = []
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,6 +62,7 @@ class FakeChatServer:
                 length = int(self.headers.get("content-length", "0"))
                 request = json.loads(self.rfile.read(length))
                 server.authorizations.append(self.headers.get("authorization", ""))
+                server.tools_sent.append(request.get("tools"))
                 model = request["model"]
                 if model == "broke":
                     self._json(429, {"error": {"message": "quota", "type": "rate_limit"}}, {
