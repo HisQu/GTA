@@ -34,6 +34,13 @@ restricted local Claude, Codex and Gemini") at `c7667e1`.
   passes the raw model ID and the server's base URL, and the response carries usage,
   finish reason and the output budget.
 
+## Fixes to merged code
+
+- **#25, Codex profile TOML import:** Python 3.10 CI failed `mypy` because `tomllib`
+  does not exist there. A `sys.version_info` branch replaces the `try`/`except`
+  import (commit on `feat/streaming-events`). #25's own head had not run CI, since
+  the PR conflicts with its base.
+
 ## Feature branches merged into `dev`
 
 Each is a stacked pull request, merged here once its tests passed.
