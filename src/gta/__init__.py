@@ -7,6 +7,7 @@ from gta.capabilities import (
     get_model_capabilities,
     get_static_model_capabilities,
     list_registered_model_capabilities,
+    list_available_model_details,
     list_available_models,
 )
 
@@ -18,5 +19,6 @@ __all__ = [
     "get_model_capabilities",
     "get_static_model_capabilities",
     "list_registered_model_capabilities",
+    "list_available_model_details",
     "list_available_models",
 ]

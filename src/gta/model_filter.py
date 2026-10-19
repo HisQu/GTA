@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
+from typing import NamedTuple
 
 
 def _family(value: str, family: str) -> bool:
@@ -73,9 +74,45 @@ def is_text_generation_candidate(
             return False
         if re.search(r"(?:^|-)(?:image|tts|audio|speech)(?:-|$)", base):
             return False
-        if supported_actions is not None and not any(
-            str(action).replace("_", "").lower() == "generatecontent"
-            for action in supported_actions
-        ):
+        if supported_actions is not None and not _generates_content(supported_actions):
             return False
     return True
+
+
+def _generates_content(supported_actions: Collection[str]) -> bool:
+    return any(
+        str(action).replace("_", "").lower() == "generatecontent"
+        for action in supported_actions
+    )
+
+
+class ModelModalities(NamedTuple):
+    """GTA's conservative reading of a model ID; None means not established."""
+
+    supports_chat: bool | None
+    supports_image_generation: bool | None
+    supports_audio: bool | None
+
+
+_IMAGE_FAMILY = re.compile(r"(?:^|[-/])(?:image|imagen|dall-e|gpt-image|flux|sora|veo)(?:[-.]|$)")
+_AUDIO_FAMILY = re.compile(r"(?:^|[-/])(?:audio|realtime|tts|transcribe|whisper|speech)(?:[-.]|$)")
+
+
+def model_modalities(
+    model_id: str, provider: str, *, supported_actions: Collection[str] | None = None,
+    known_text_model: bool = False,
+) -> ModelModalities:
+    """Chat, image and audio support as far as the ID and provider metadata show.
+
+    Known non-text families are not chat models. A chat model is confirmed only by
+    provider metadata (Gemini ``generateContent``) or GTA's own model table.
+    """
+    name = model_id.lower()
+    image = True if _IMAGE_FAMILY.search(name) else None
+    audio = True if _AUDIO_FAMILY.search(name) else None
+    if not is_text_generation_candidate(model_id, provider, supported_actions=supported_actions):
+        return ModelModalities(False, image, audio)
+    confirmed = known_text_model or (
+        supported_actions is not None and _generates_content(supported_actions)
+    )
+    return ModelModalities(True if confirmed else None, image, audio)

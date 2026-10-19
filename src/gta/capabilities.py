@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 import importlib
 import os
-from collections.abc import AsyncIterable, Mapping
-from dataclasses import dataclass
+from collections.abc import AsyncIterable, Collection, Mapping
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal, Optional, cast
+from typing import Any, Literal, Optional, cast
 
 from dotenv import load_dotenv
 from google import genai
@@ -27,7 +27,7 @@ from gta.model_definitions import (
     get_kisski_api_key,
     get_kisski_base_url,
 )
-from gta.model_filter import is_text_generation_candidate
+from gta.model_filter import is_text_generation_candidate, model_modalities
 
 CapabilitySource = Literal["live", "static", "unknown"]
 ProviderType = Literal["openai", "google", "kisski", "anthropic"]
@@ -48,6 +48,12 @@ class ModelCapabilities:
     max_output_tokens: Optional[int]
     supports_tools: Optional[bool]
     source: CapabilitySource
+    # None means neither GTA nor the provider established the capability; callers
+    # may still offer such models. gta_supported: usable through GTA's chat paths.
+    supports_chat: Optional[bool] = None
+    supports_image_generation: Optional[bool] = None
+    supports_audio: Optional[bool] = None
+    gta_supported: Optional[bool] = None
 
     @property
     def display_name(self) -> str:
@@ -117,6 +123,20 @@ _STATIC_CAPABILITIES: dict[ProviderType, dict[str, tuple[Optional[int], Optional
 }
 
 
+def _modality_fields(
+    model_name: str, provider: ProviderType, *,
+    supported_actions: Collection[str] | None = None, known_text_model: bool = False,
+) -> dict[str, Optional[bool]]:
+    chat, image, audio = model_modalities(
+        model_name, provider, supported_actions=supported_actions,
+        known_text_model=known_text_model,
+    )
+    return {
+        "supports_chat": chat, "supports_image_generation": image,
+        "supports_audio": audio, "gta_supported": chat,
+    }
+
+
 def _to_model_capabilities(
     model_name: str,
     provider: ProviderType,
@@ -130,6 +150,7 @@ def _to_model_capabilities(
         max_output_tokens=raw[1],
         supports_tools=raw[2],
         source=source,
+        **_modality_fields(model_name, provider, known_text_model=True),
     )
 
 
@@ -159,6 +180,7 @@ async def _fetch_gemini_live_capabilities(
             retry_options=genai.types.HttpRetryOptions(attempts=1),
         ))
         model = await asyncio.wait_for(client.aio.models.get(model=model_name), 60.0)
+        actions = getattr(model, "supported_actions", None)
         return ModelCapabilities(
             model_name=model_name,
             provider="google",
@@ -167,6 +189,10 @@ async def _fetch_gemini_live_capabilities(
             # generateContent support does not establish function/tool calling support.
             supports_tools=None,
             source="live",
+            **_modality_fields(
+                model_name, "google",
+                supported_actions=actions if isinstance(actions, (list, tuple, set, frozenset)) else None,
+            ),
         )
     except Exception as error:
         if not isinstance(credentials, _Unset):
@@ -197,6 +223,7 @@ def _unknown_model_capabilities(
         max_output_tokens=None,
         supports_tools=None,
         source=source,
+        **_modality_fields(model_name, provider),
     )
 
 
@@ -479,6 +506,35 @@ async def list_available_models(
             )
 
     return result
+
+
+async def list_available_model_details(
+    provider: Optional[ProviderType] = None,
+    *,
+    credentials_by_provider: Mapping[ProviderType, Credentials] | _Unset = _OMITTED,
+    text_generation_only: bool = False,
+) -> dict[ProviderType, list[dict[str, Any]]]:
+    """Listed model IDs with GTA's offline capability record, as JSON-ready entries.
+
+    Each entry is ``{"name": model_id, "capabilities": {...}}``. Every listed model
+    stays visible; unknown capabilities are None so callers can filter themselves.
+    """
+    listing = (
+        await list_available_models(provider, text_generation_only=text_generation_only)
+        if isinstance(credentials_by_provider, _Unset)
+        else await list_available_models(
+            provider, credentials_by_provider=credentials_by_provider,
+            text_generation_only=text_generation_only,
+        )
+    )
+    details: dict[ProviderType, list[dict[str, Any]]] = {}
+    for name, model_ids in listing.items():
+        details[name] = []
+        for model_id in model_ids:
+            record = asdict(get_static_model_capabilities(model_id, provider=name))
+            del record["model_name"], record["provider"]
+            details[name].append({"name": model_id, "capabilities": record})
+    return details
 
 
 async def _print_available_models() -> None:
