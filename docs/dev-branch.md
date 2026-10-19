@@ -34,17 +34,16 @@ restricted local Claude, Codex and Gemini") at `c7667e1`.
   passes the raw model ID and the server's base URL, and the response carries usage,
   finish reason and the output budget.
 
-## Feature branches on top of `dev`
+## Feature branches merged into `dev`
 
-Each is a pull request into `dev` and is merged here once its tests pass. The PR
-numbers are listed once opened.
+Each is a stacked pull request, merged here once its tests passed.
 
-1. Usage and prompt caching on every API provider; length-limited responses are a
-   typed, non-retryable outcome.
-2. Streaming events from the service.
-3. Capability discovery with a persistent cache, a tool-use probe and route status.
-4. `gta serve --stdio`: JSON-RPC 2.0 for non-Python callers, with an exported JSON
-   Schema contract.
+| PR | Branch | What it adds |
+|---|---|---|
+| #26 | `feat/prompt-caching-usage` | Prompt caching and cache usage on every API provider; length-limited responses as a typed, non-retryable outcome. |
+| #27 | `feat/streaming-events` | Typed streaming events from the service; one transport path per provider. |
+| #28 | `feat/capability-discovery` | Capability discovery with a persistent cache, the tool-use probe, credit and quota errors, route status. |
+| #29 | `feat/stdio-service` | `gta serve --stdio` (JSON-RPC 2.0) and `gta schema export`. |
 
 ## Open points
 
