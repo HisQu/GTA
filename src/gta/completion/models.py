@@ -115,9 +115,21 @@ class Message(ContractModel):
 
 
 class Usage(ContractModel):
+    """Provider-reported token counts; None means the provider did not report it.
+
+    ``input_tokens`` counts every input token, including tokens read from or
+    written to a prompt cache. ``output_tokens`` includes reasoning tokens.
+    """
+
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     cached_input_tokens: int | None = Field(default=None, ge=0)
+    cache_write_input_tokens: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None,
+    )
+    reasoning_tokens: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None,
+    )
 
 
 class OutputBudgetPolicy(ContractModel):
@@ -166,6 +178,12 @@ class CompletionRequest(ContractModel):
     )
     max_output_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = None
+    # An opaque caller-chosen key for requests that share a prompt prefix, sent to
+    # providers that route or account prompt caches by key (OpenAI).
+    prompt_cache_key: str | None = Field(
+        default=None, min_length=1, max_length=256,
+        exclude_if=lambda value: value is None,
+    )
     # When set, the service caps output at what fits the window (gta.completion.budget).
     output_budget: OutputBudgetPolicy | None = Field(
         default=None, exclude_if=lambda value: value is None,

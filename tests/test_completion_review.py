@@ -5,6 +5,8 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+from anthropic.types import TextBlock
+
 from gta.completion import (
     AuthenticationError,
     CompletionLimiter,
@@ -159,7 +161,7 @@ class CompletionReviewTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_anthropic_usage_keeps_unknown_total_input_unknown(self) -> None:
         raw = NS(
-            content=[NS(type="text", text="done")],
+            content=[TextBlock(type="text", text="done")],
             usage=NS(cache_read_input_tokens=7, output_tokens=2),
             stop_reason="end_turn",
             model="model",

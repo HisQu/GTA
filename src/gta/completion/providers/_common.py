@@ -18,12 +18,20 @@ from ..errors import (
     ContextTooLongError,
     GTAProviderError,
     InvalidRequestError,
+    OutputLimitReachedError,
     ProviderCleanupError,
     ProviderRequestTimeoutError,
     RateLimitedError,
     UnavailableError,
 )
-from ..models import CompletionRequest
+from ..models import (
+    CompletionRequest,
+    CompletionResponse,
+    Message,
+    SessionState,
+    ToolCall,
+    Usage,
+)
 from ..service import Credentials
 
 
@@ -84,6 +92,48 @@ def tool_arguments(value: Any) -> dict[str, JsonValue]:
         raise InvalidRequestError("Provider returned non-object tool arguments")
     # ToolCall validates JSON safety, including nested values, at construction.
     return cast(dict[str, JsonValue], dict(value))
+
+
+def parsed_tool_call(
+    call_id: str, name: str, raw_arguments: Any, *, length_limited: bool,
+) -> ToolCall | None:
+    """A complete tool call; a call cut off by the output limit is dropped."""
+    try:
+        return ToolCall(id=call_id, name=name, arguments=tool_arguments(raw_arguments))
+    except InvalidRequestError:
+        if length_limited:
+            return None
+        raise
+
+
+def native_state(request: CompletionRequest, data: dict[str, Any]) -> SessionState:
+    """Provider output to replay unchanged, bound to this request's identity."""
+    return SessionState(
+        version=1, provider=request.provider, model=request.model,
+        connection_mode=request.connection_mode, data=data,
+    )
+
+
+def finished_response(
+    *, content: str | None, calls: tuple[ToolCall, ...], state: SessionState | None,
+    usage: Usage, length_limited: bool, provider_reason: str | None, **fields: Any,
+) -> CompletionResponse:
+    """The completed response, or OutputLimitReachedError carrying the partial one.
+
+    A response that stopped at the output limit was billed; it is never retried.
+    """
+    response = None
+    if content or calls:
+        message = Message(role="assistant", content=content or None, tool_calls=calls,
+                          provider_state=state)
+        response = CompletionResponse(message=message, usage=usage,
+                                      finish_reason=provider_reason, **fields)
+    if length_limited:
+        raise OutputLimitReachedError(partial=response, usage=usage,
+                                      provider_reason=provider_reason or "length")
+    if response is None:
+        raise InvalidRequestError("Provider returned no assistant content")
+    return response
 
 
 def tool_result_name(request: CompletionRequest, call_id: str) -> str:

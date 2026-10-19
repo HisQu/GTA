@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from gta.provider_errors import GTAProviderError, ProviderRequestTimeoutError
+
+if TYPE_CHECKING:
+    from .models import CompletionResponse, OutputBudget, Usage
 
 
 class AuthenticationError(GTAProviderError):
@@ -49,6 +53,28 @@ class ProviderCleanupError(GTAProviderError):
     code = "provider_cleanup"
 
 
+class OutputLimitReachedError(GTAProviderError):
+    """The response stopped at the output token limit.
+
+    The provider has billed it, so GTA never retries it. ``partial`` holds the
+    output received (complete tool calls only), or None when nothing usable came
+    back; ``usage`` is always the provider's reported usage. ``provider_reason``
+    is the provider's own stop value, such as ``max_output_tokens``.
+    """
+
+    code = "output_limit"
+
+    def __init__(
+        self, *, partial: CompletionResponse | None, usage: Usage, provider_reason: str,
+        output_budget: OutputBudget | None = None,
+    ) -> None:
+        self.partial = partial
+        self.usage = usage
+        self.provider_reason = provider_reason
+        self.output_budget = output_budget
+        super().__init__("Response stopped at the output token limit")
+
+
 class RateLimitedError(GTAProviderError):
     code = "rate_limited"
 
@@ -71,6 +97,7 @@ __all__ = [
     "ContextTooLongError",
     "GTAProviderError",
     "InvalidRequestError",
+    "OutputLimitReachedError",
     "ProviderCleanupError",
     "ProviderRequestTimeoutError",
     "RateLimitedError",
