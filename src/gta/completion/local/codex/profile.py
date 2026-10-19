@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,10 +70,10 @@ def validate_profile(profile: CodexLocalProfile) -> Path:
         if config.is_symlink() or config.stat().st_size > 16_384:
             raise InvalidRequestError("Restricted Codex profile configuration is invalid")
         try:
-            try:
+            if sys.version_info >= (3, 11):
                 import tomllib
-            except ImportError:
-                import tomli as tomllib  # type: ignore[no-redef,import-not-found]
+            else:
+                import tomli as tomllib
             data = tomllib.loads(config.read_text(encoding="utf-8"))
         except (ValueError, OSError) as error:
             raise InvalidRequestError("Restricted Codex profile configuration is invalid") from error
