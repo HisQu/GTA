@@ -29,6 +29,12 @@ from gta.completion.providers import (
     OpenAIAdapter,
 )
 from gta.completion.service import Credentials
+from tests.support.provider_streams import (
+    anthropic_stream,
+    chat_create,
+    gemini_stream,
+    openai_create,
+)
 
 
 def request(provider: str, *, tools: bool = False) -> CompletionRequest:
@@ -59,8 +65,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
                 client = NS(
                     chat=NS(
                         completions=NS(
-                            create=AsyncMock(
-                                return_value=NS(
+                            create=chat_create(
+                                NS(
                                     choices=[
                                         NS(
                                             message=NS(content="done", tool_calls=None),
@@ -83,8 +89,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             else:
                 client = NS(
                     responses=NS(
-                        create=AsyncMock(
-                            return_value=NS(
+                        create=openai_create(
+                            NS(
                                 output=[
                                     ResponseOutputMessage(
                                         id="msg-1",
@@ -158,7 +164,7 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             status="completed",
             incomplete_details=None,
         )
-        create = AsyncMock(return_value=raw)
+        create = openai_create(raw)
         adapter = OpenAIAdapter(
             native_tools=True,
             client_factory=lambda **_: NS(
@@ -239,8 +245,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             model_version="served-gemini",
             response_id="resp-g",
         )
-        generate = AsyncMock(return_value=raw)
-        aio = NS(models=NS(generate_content=generate), aclose=AsyncMock())
+        generate = gemini_stream(raw)
+        aio = NS(models=NS(generate_content_stream=generate), aclose=AsyncMock())
         client = NS(aio=aio, close=unittest.mock.Mock())
         made = []
         adapter = GeminiAdapter(
@@ -300,8 +306,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             model="served-claude",
             id="msg-1",
         )
-        create = AsyncMock(return_value=raw)
-        client = NS(messages=NS(create=create), close=AsyncMock())
+        create = anthropic_stream(raw)
+        client = NS(messages=NS(stream=create), close=AsyncMock())
         made = []
         adapter = AnthropicAdapter(
             native_tools=True,
@@ -354,7 +360,7 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             response = NS(headers={"retry-after": "2"})
 
         client = NS(
-            responses=NS(create=AsyncMock(side_effect=SDKRateLimit("secret"))),
+            responses=NS(create=openai_create(SDKRateLimit("secret"))),
             close=AsyncMock(),
         )
         adapter = OpenAIAdapter(client_factory=lambda **_: client)

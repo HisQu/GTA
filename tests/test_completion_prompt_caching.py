@@ -35,6 +35,12 @@ from gta.completion.providers import (
     KISSKIAdapter,
     OpenAIAdapter,
 )
+from tests.support.provider_streams import (
+    anthropic_stream,
+    chat_create,
+    gemini_stream,
+    openai_create,
+)
 
 KEY = Credentials(api_key="fixture-key")
 TOOLS = (
@@ -110,7 +116,7 @@ class OpenAIPromptCacheTests(PrefixAssertions):
         )
 
     async def test_consecutive_requests_share_a_byte_identical_prefix(self) -> None:
-        create = AsyncMock(return_value=self.raw())
+        create = openai_create(self.raw())
         adapter = self.adapter(create)
         first = conversation("openai", cache_key="thread-7")
         reply = await adapter.complete(first, KEY)
@@ -128,7 +134,7 @@ class OpenAIPromptCacheTests(PrefixAssertions):
         usage = NS(input_tokens=2000, output_tokens=300,
                    input_tokens_details=NS(cached_tokens=1536, cache_write_tokens=256),
                    output_tokens_details=NS(reasoning_tokens=120))
-        result = await self.adapter(AsyncMock(return_value=self.raw(usage=usage))).complete(
+        result = await self.adapter(openai_create(self.raw(usage=usage))).complete(
             conversation("openai"), KEY)
         self.assertEqual(
             (result.usage.input_tokens, result.usage.cached_input_tokens,
@@ -137,7 +143,7 @@ class OpenAIPromptCacheTests(PrefixAssertions):
         )
         unreported = NS(input_tokens=10, output_tokens=2, input_tokens_details=None,
                         output_tokens_details=None)
-        result = await self.adapter(AsyncMock(return_value=self.raw(usage=unreported))).complete(
+        result = await self.adapter(openai_create(self.raw(usage=unreported))).complete(
             conversation("openai"), KEY)
         self.assertIsNone(result.usage.cache_write_input_tokens)
         self.assertNotIn("cache_write_input_tokens", result.usage.to_dict())
@@ -147,7 +153,7 @@ class OpenAIPromptCacheTests(PrefixAssertions):
             status_code = 400
             param = "include"
 
-        create = AsyncMock(side_effect=[BadRequestError(), self.raw(), self.raw()])
+        create = openai_create(BadRequestError(), self.raw())
         adapter = self.adapter(create)
         await adapter.complete(conversation("openai"), KEY)
         await adapter.complete(conversation("openai"), KEY)
@@ -158,7 +164,7 @@ class OpenAIPromptCacheTests(PrefixAssertions):
             status_code = 400
             param = "tools"
 
-        other = AsyncMock(side_effect=OtherBadRequest())
+        other = openai_create(OtherBadRequest())
         with self.assertRaises(InvalidRequestError):
             await self.adapter(other).complete(conversation("openai"), KEY)
         self.assertEqual(other.await_count, 1)
@@ -171,9 +177,9 @@ class AnthropicPromptCacheTests(PrefixAssertions):
                  usage=NS(input_tokens=40, output_tokens=9, cache_read_input_tokens=1800,
                           cache_creation_input_tokens=248),
                  stop_reason="end_turn", model="exact-model", id="msg")
-        create = AsyncMock(return_value=raw)
+        create = anthropic_stream(raw)
         adapter = AnthropicAdapter(native_tools=True,
-                                   client_factory=lambda **_: NS(messages=NS(create=create), close=AsyncMock()))
+                                   client_factory=lambda **_: NS(messages=NS(stream=create), close=AsyncMock()))
         first = conversation("anthropic")
         reply = await adapter.complete(first, KEY)
         await adapter.complete(continued(first, reply), KEY)
@@ -196,8 +202,8 @@ class GeminiPromptCacheTests(PrefixAssertions):
                  usage_metadata=NS(prompt_token_count=5000, candidates_token_count=20,
                                    cached_content_token_count=4096, thoughts_token_count=80),
                  model_version="exact-model", response_id="r")
-        generate = AsyncMock(return_value=raw)
-        client = NS(aio=NS(models=NS(generate_content=generate), aclose=AsyncMock()), close=lambda: None)
+        generate = gemini_stream(raw)
+        client = NS(aio=NS(models=NS(generate_content_stream=generate), aclose=AsyncMock()), close=lambda: None)
         adapter = GeminiAdapter(native_tools=True, client_factory=lambda **_: client)
         first = conversation("google")
         reply = await adapter.complete(first, KEY)
@@ -223,7 +229,7 @@ class GeminiPromptCacheTests(PrefixAssertions):
                      google_types.Part(text="ok")]), finish_reason=google_types.FinishReason.STOP)],
                  usage_metadata=NS(prompt_token_count=10, candidates_token_count=2),
                  model_version="m", response_id="r")
-        client = NS(aio=NS(models=NS(generate_content=AsyncMock(return_value=raw)), aclose=AsyncMock()),
+        client = NS(aio=NS(models=NS(generate_content_stream=gemini_stream(raw)), aclose=AsyncMock()),
                     close=lambda: None)
         result = await GeminiAdapter(client_factory=lambda **_: client).complete(
             conversation("google").model_copy(update={"tools": ()}), KEY)
@@ -238,7 +244,7 @@ class ChatCompletionsPromptCacheTests(PrefixAssertions):
                           prompt_tokens_details=NS(cached_tokens=640),
                           completion_tokens_details=NS(reasoning_tokens=5)),
                  model="exact-model", _request_id="req")
-        create = AsyncMock(return_value=raw)
+        create = chat_create(raw)
         adapter = KISSKIAdapter(native_tools=True, client_factory=lambda **_: NS(
             chat=NS(completions=NS(create=create)), close=AsyncMock()))
         first = conversation("kisski", cache_key="ignored-by-chat-completions")

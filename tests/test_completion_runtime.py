@@ -17,6 +17,7 @@ from gta.completion import (
     runtime,
 )
 from gta.completion.providers import OpenAIAdapter
+from tests.support.provider_streams import openai_create
 
 
 def _distribution(raw=None):
@@ -81,7 +82,7 @@ async def test_default_sdk_identity_is_observed_but_injected_client_does_not_cla
         status="completed", content=[ResponseOutputText(type="output_text", text="Reply", annotations=[])])],
         usage=None, model="actually-served", _request_id="actual-request",
                           status="completed", incomplete_details=None)
-    client = SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(return_value=raw)), close=AsyncMock())
+    client = SimpleNamespace(responses=SimpleNamespace(create=openai_create(raw)), close=AsyncMock())
     def constructor(**_kwargs):
         return client
     monkeypatch.setattr(openai, "AsyncOpenAI", constructor)

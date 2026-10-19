@@ -14,6 +14,15 @@ from .errors import (
     RateLimitedError,
     UnavailableError,
 )
+from .events import (
+    COMPLETION_EVENT,
+    CompletionEvent,
+    ReasoningDeltaEvent,
+    ResponseEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+    UsageEvent,
+)
 from .mock import MockAdapter
 from .models import (
     CompletionRequest,
@@ -44,8 +53,10 @@ from .service import (
 )
 
 __all__ = [
+    "COMPLETION_EVENT",
     "AuthenticationError",
     "CompletionAdapter",
+    "CompletionEvent",
     "CompletionLimiter",
     "CompletionRequest",
     "CompletionResponse",
@@ -65,15 +76,20 @@ __all__ = [
     "ProviderCleanupError",
     "ProviderRequestTimeoutError",
     "RateLimitedError",
+    "ReasoningDeltaEvent",
+    "ResponseEvent",
     "RetainedSessionContext",
     "RetryPolicy",
     "SamplingSettings",
     "SessionState",
+    "TextDeltaEvent",
     "TokenEstimate",
     "ToolCall",
+    "ToolCallEvent",
     "ToolDefinition",
     "UnavailableError",
     "Usage",
+    "UsageEvent",
     "budgeted_request",
     "connection_capabilities",
     "default_retry_policy",

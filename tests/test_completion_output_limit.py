@@ -36,6 +36,12 @@ from gta.completion.providers import (
     KISSKIAdapter,
     OpenAIAdapter,
 )
+from tests.support.provider_streams import (
+    anthropic_stream,
+    chat_create,
+    gemini_stream,
+    openai_create,
+)
 
 KEY = Credentials(api_key="fixture-key")
 TOOL = ToolDefinition(name="lookup", description="Lookup", parameters={"type": "object"})
@@ -65,7 +71,7 @@ class ProviderLengthStopTests(unittest.IsolatedAsyncioTestCase):
         ], usage=NS(input_tokens=9, output_tokens=64), model="m", _request_id=None, id="r",
             status="incomplete", incomplete_details=NS(reason="max_output_tokens"))
         adapter = OpenAIAdapter(native_tools=True, client_factory=lambda **_: NS(
-            responses=NS(create=AsyncMock(return_value=raw)), close=AsyncMock()))
+            responses=NS(create=openai_create(raw)), close=AsyncMock()))
         await self.assert_limited(adapter, "openai", "max_output_tokens", "Part")
 
     async def test_anthropic_max_tokens(self) -> None:
@@ -75,7 +81,7 @@ class ProviderLengthStopTests(unittest.IsolatedAsyncioTestCase):
                           cache_creation_input_tokens=0),
                  stop_reason="max_tokens", model="m", id="r")
         adapter = AnthropicAdapter(native_tools=True, client_factory=lambda **_: NS(
-            messages=NS(create=AsyncMock(return_value=raw)), close=AsyncMock()))
+            messages=NS(stream=anthropic_stream(raw)), close=AsyncMock()))
         await self.assert_limited(adapter, "anthropic", "max_tokens", "Part")
 
     async def test_gemini_max_tokens(self) -> None:
@@ -83,7 +89,7 @@ class ProviderLengthStopTests(unittest.IsolatedAsyncioTestCase):
                                 finish_reason=google_types.FinishReason.MAX_TOKENS)],
                  usage_metadata=NS(prompt_token_count=9, candidates_token_count=64),
                  model_version="m", response_id="r")
-        client = NS(aio=NS(models=NS(generate_content=AsyncMock(return_value=raw)), aclose=AsyncMock()),
+        client = NS(aio=NS(models=NS(generate_content_stream=gemini_stream(raw)), aclose=AsyncMock()),
                     close=lambda: None)
         await self.assert_limited(GeminiAdapter(native_tools=True, client_factory=lambda **_: client),
                                   "google", "MAX_TOKENS", "Part")
@@ -93,14 +99,14 @@ class ProviderLengthStopTests(unittest.IsolatedAsyncioTestCase):
         raw = NS(choices=[NS(message=NS(content="Part", tool_calls=[cut]), finish_reason="length")],
                  usage=NS(prompt_tokens=9, completion_tokens=64), model="m", _request_id=None)
         adapter = KISSKIAdapter(native_tools=True, client_factory=lambda **_: NS(
-            chat=NS(completions=NS(create=AsyncMock(return_value=raw))), close=AsyncMock()))
+            chat=NS(completions=NS(create=chat_create(raw))), close=AsyncMock()))
         await self.assert_limited(adapter, "kisski", "length", "Part")
 
     async def test_nothing_usable_still_reports_usage(self) -> None:
         raw = NS(choices=[NS(message=NS(content=None, tool_calls=None), finish_reason="length")],
                  usage=NS(prompt_tokens=9, completion_tokens=64), model="m", _request_id=None)
         adapter = KISSKIAdapter(client_factory=lambda **_: NS(
-            chat=NS(completions=NS(create=AsyncMock(return_value=raw))), close=AsyncMock()))
+            chat=NS(completions=NS(create=chat_create(raw))), close=AsyncMock()))
         with self.assertRaises(OutputLimitReachedError) as raised:
             await adapter.complete(request("kisski").model_copy(update={"tools": ()}), KEY)
         self.assertIsNone(raised.exception.partial)
