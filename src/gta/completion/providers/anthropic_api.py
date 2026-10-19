@@ -109,6 +109,7 @@ def message_params(request: CompletionRequest) -> dict[str, Any]:
         "cache_control": dict(AUTOMATIC_CACHING),
     }
     if request.tools:
+        # `ToolDefinition.strict` is OpenAI's switch; this adapter ignores it.
         params["tools"] = [
             {"name": tool.name, "description": tool.description,
              "input_schema": json_arguments(tool.parameters)}

@@ -73,9 +73,24 @@ class ToolCall(ContractModel):
 
 
 class ToolDefinition(ContractModel):
+    """A tool the model may call; ``parameters`` is its JSON Schema.
+
+    ``strict`` asks the provider to enforce the schema exactly when it generates
+    arguments. Strict schemas must list every property as required and set
+    ``additionalProperties: false`` on every object.
+
+    - OpenAI Responses sends ``strict`` as given, and ``false`` when it is ``None``.
+      Omitted, the API turns schemas into strict ones where it can, and the model
+      must then fill every optional argument.
+    - KISSKI (Chat Completions) sends it inside the function object only when it
+      is set; omitted, that API is non-strict.
+    - Anthropic, Gemini and emulated tools ignore it.
+    """
+
     name: str = Field(min_length=1)
     description: str
     parameters: JsonObject
+    strict: bool | None = None
 
 
 class SessionState(ContractModel):

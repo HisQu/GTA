@@ -22,7 +22,7 @@ from gta.completion.models import (
     Usage,
 )
 
-CONTRACT_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.1.0"
 JSONRPC_VERSION = "2.0"
 
 

@@ -88,11 +88,11 @@ class StdioServiceTests(unittest.TestCase):
         self.provider.__exit__()
         self.cache.cleanup()
 
-    def initialize(self) -> dict[str, Any]:
+    def initialize(self, contract_version: str = "1.0.0", **route: Any) -> dict[str, Any]:
         self.server.request(1, "initialize", {
-            "contract_version": "1.0.0", "client": {"name": "test"},
+            "contract_version": contract_version, "client": {"name": "test"},
             "routes": [{"id": "kisski-local", "provider": "kisski", "base_url": self.provider.base_url,
-                        "credentials": {"api_key": SECRET}, "key_fingerprint": "fp-1"}],
+                        "credentials": {"api_key": SECRET}, "key_fingerprint": "fp-1", **route}],
         })
         reply, _ = self.server.reply(1)
         return reply
@@ -103,7 +103,8 @@ class StdioServiceTests(unittest.TestCase):
         self.assertEqual(early["error"]["code"], -32002)
 
         result = self.initialize()["result"]
-        self.assertEqual((result["contract_version"], result["routes"]), ("1.0.0", ["kisski-local"]))
+        # A 1.0 caller is still served: 1.1 only added optional fields.
+        self.assertEqual((result["contract_version"], result["routes"]), ("1.1.0", ["kisski-local"]))
         self.assertEqual([item["namespace"] for item in result["reserved"]], ["session", "batch"])
 
         stream = {"route_id": "kisski-local", "request": {
@@ -161,6 +162,19 @@ class StdioServiceTests(unittest.TestCase):
         cached = b"".join(path.read_bytes() for path in Path(self.cache.name).glob("*.json"))
         self.assertNotIn(SECRET.encode(), cached)
 
+    def test_tool_strict_reaches_the_function_object_only_when_set(self) -> None:
+        self.assertEqual(self.initialize("1.1.0", native_tools=True)["result"]["contract_version"], "1.1.0")
+        schema = {"type": "object", "properties": {"value": {"type": "string"}}}
+        tools = [{"name": "echo", "description": "Echo", "parameters": schema, "strict": False},
+                 {"name": "note", "description": "Note", "parameters": schema}]
+        self.server.request(2, "completion.stream", {"route_id": "kisski-local", "request": {
+            "provider": "kisski", "model": "tooly", "tools": tools,
+            "messages": [{"role": "user", "content": "Echo ok"}]}})
+        reply, _ = self.server.reply(2)
+        self.assertEqual(reply["result"]["response"]["message"]["tool_calls"][0]["name"], "echo")
+        sent = [tool["function"] for tool in self.provider.tools_sent[-1]]
+        self.assertEqual([function.get("strict", "omitted") for function in sent], [False, "omitted"])
+
     def test_shutdown_replies_and_exits(self) -> None:
         self.initialize()
         self.server.request(2, "shutdown")
@@ -175,7 +189,7 @@ class SchemaExportTests(unittest.TestCase):
             subprocess.run([sys.executable, "-m", "gta", "schema", "export", folder], check=True,
                            capture_output=True)
             index = json.loads((Path(folder) / "contract.json").read_text(encoding="utf-8"))
-            self.assertEqual(index["contract_version"], "1.0.0")
+            self.assertEqual(index["contract_version"], "1.1.0")
             self.assertEqual(sorted(index["methods"]), sorted([
                 "initialize", "routes.status", "capabilities.discover", "capabilities.probe",
                 "completion.stream", "completion.cancel", "shutdown"]))
@@ -190,6 +204,9 @@ class SchemaExportTests(unittest.TestCase):
             request = json.loads((Path(folder) / index["methods"]["completion.stream"]["params"])
                                  .read_text(encoding="utf-8"))
             self.assertIn("CompletionRequest", json.dumps(request))
+            strict = request["$defs"]["ToolDefinition"]["properties"]["strict"]
+            self.assertEqual(strict["default"], None)
+            self.assertNotIn("strict", request["$defs"]["ToolDefinition"]["required"])
 
 
 if __name__ == "__main__":

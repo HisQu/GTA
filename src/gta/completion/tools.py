@@ -38,7 +38,9 @@ def _text_message(message: Message) -> Message:
 
 def render_emulated_request(request: CompletionRequest) -> CompletionRequest:
     definitions = json.dumps(
-        [tool.to_dict() for tool in request.tools], ensure_ascii=False
+        # `strict` is a provider switch, not part of the schema the model reads.
+        [tool.model_dump(mode="json", exclude={"strict"}) for tool in request.tools],
+        ensure_ascii=False,
     )
     instruction = Message(
         role="system",

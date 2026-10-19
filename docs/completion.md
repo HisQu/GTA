@@ -278,6 +278,20 @@ at most one malformed-output correction. GTA never executes tools; the caller
 must validate arguments and authorization before execution. A model listed by a
 provider is not proof of chat, tool, or subscription eligibility.
 
+`ToolDefinition.strict` controls OpenAI's strict function calling, which enforces
+the schema exactly. A strict schema lists every property as required and sets
+`additionalProperties: false` on every object; most tool schemas with optional
+arguments do not. When `strict` is omitted, the Responses API makes a schema strict
+where it can, and Chat Completions stays non-strict
+([function calling](https://developers.openai.com/api/docs/guides/function-calling)).
+GTA therefore keeps strict opt-in:
+
+| Adapter | `strict=None` (default) | `True` / `False` |
+|---|---|---|
+| OpenAI (Responses) | sends `strict: false` | sends it as given |
+| KISSKI (Chat Completions) | omits it | sends it inside `function` |
+| Anthropic, Gemini, emulated tools | ignored | ignored |
+
 Unknown usage is `None`, never zero. `input_tokens` counts every input token,
 including cache reads (`cached_input_tokens`) and cache writes
 (`cache_write_input_tokens`); `output_tokens` includes `reasoning_tokens`. The two

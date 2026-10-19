@@ -48,7 +48,7 @@ from ._common import (
 from .openai_sessions import OpenAISessions, ResponseCursor
 
 # Changes when this adapter's wire translation changes; capability probes are keyed on it.
-ADAPTER_VERSION = "openai-responses/2"
+ADAPTER_VERSION = "openai-responses/3"
 ENCRYPTED_REASONING = "reasoning.encrypted_content"
 REASONING_DELTAS = frozenset({
     "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
@@ -95,12 +95,17 @@ def response_params(
         "input": response_inputs(request.messages[offset:]),
     }
     if request.tools:
+        # Without `strict`, Responses makes a schema strict where it can, which
+        # forces the model to fill every optional argument. Strict needs every
+        # property required and `additionalProperties: false`, which arbitrary
+        # caller schemas rarely meet, so strict is opt-in here.
         params["tools"] = [
             {
                 "type": "function",
                 "name": tool.name,
                 "description": tool.description,
                 "parameters": json_arguments(tool.parameters),
+                "strict": tool.strict is True,
             }
             for tool in request.tools
         ]

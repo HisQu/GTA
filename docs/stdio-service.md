@@ -15,7 +15,7 @@ server prints nothing but protocol lines on stdout, logs nothing, and exits with
 code 0 after `shutdown` or when stdin closes. It never reads `.env` files or
 environment keys.
 
-## Methods (contract 1.0.0)
+## Methods (contract 1.1.0)
 
 | Method | Params → result |
 |---|---|
@@ -70,3 +70,8 @@ per params, result, event and error-data type. Callers generate their types from
 it. `CONTRACT_VERSION` changes with every contract change: the major part on a
 breaking change, the minor part on an addition. `initialize` rejects a caller
 whose major version differs.
+
+| Version | Change |
+|---|---|
+| 1.1.0 | Optional `strict` on `ToolDefinition` (see [completion](completion.md)). |
+| 1.0.0 | First contract. |
