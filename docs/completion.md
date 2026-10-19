@@ -222,12 +222,49 @@ at most one malformed-output correction. GTA never executes tools; the caller
 must validate arguments and authorization before execution. A model listed by a
 provider is not proof of chat, tool, or subscription eligibility.
 
-Unknown usage is `None`, never zero. Returned usage includes cached input tokens
-where exposed; emulation correction usage is added only where both values are
-known. Monetary cost and quota are not fabricated. `estimate_tokens` is a rough,
+Unknown usage is `None`, never zero. `input_tokens` counts every input token,
+including cache reads (`cached_input_tokens`) and cache writes
+(`cache_write_input_tokens`); `output_tokens` includes `reasoning_tokens`. The two
+newer fields are omitted from JSON when unknown. Emulation correction usage is
+added only where both values are known. Monetary cost and quota are not fabricated. `estimate_tokens` is a rough,
 model-independent character heuristic marked as an estimate, unsuitable for a
 hard context-limit guarantee. `gta.capabilities` remains the single model
 catalogue; selected personal connections use its explicit credentials contract.
+
+## Prompt caching
+
+Every API adapter keeps the start of a conversation byte-identical from one
+request to the next, so providers can bill it at their cached rate: instructions
+and tools in a fixed order, earlier messages and provider state unchanged, and
+nothing that varies per call (time, random IDs) before the new turn. Changing the
+system or developer messages, the tools or their order, or an earlier message
+starts a new cache prefix. Offline tests check this per provider.
+
+| Provider | What GTA sends | Usage mapped |
+|---|---|---|
+| OpenAI Responses | `store=False`, `include=["reasoning.encrypted_content"]`; system and developer messages as developer input items, never top-level `instructions`; the request's opaque `prompt_cache_key`. Encrypted reasoning items return as provider state and go back unchanged. A model that rejects `include` (400 naming it) is asked once more without it, and the adapter remembers that model. | `input_tokens_details.cached_tokens`, `.cache_write_tokens`, `output_tokens_details.reasoning_tokens` |
+| Anthropic Messages | Top-level `cache_control: {"type": "ephemeral"}` (automatic caching, five-minute lifetime). Content blocks, thinking blocks and signatures included, return as provider state and go back unchanged. | `cache_read_input_tokens`, `cache_creation_input_tokens` (GTA's `input_tokens` adds both to Anthropic's uncached count) |
+| Gemini | Nothing extra: implicit caching on Gemini 2.5 and later. Returned content with thought signatures goes back unchanged. | `usageMetadata.cachedContentTokenCount`, `thoughtsTokenCount` (counted as output); a count missing from reported metadata is 0 |
+| KISSKI and other Chat Completions servers | Nothing extra; `prompt_cache_key` is not sent. | `prompt_tokens_details.cached_tokens` and `completion_tokens_details.reasoning_tokens` when present |
+
+Sources: OpenAI [prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+and [Prompt Caching 201](https://developers.openai.com/cookbook/examples/prompt_caching_201);
+Anthropic [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching);
+Gemini [caching](https://ai.google.dev/gemini-api/docs/caching). Anthropic merges
+all system and developer messages into its top-level `system`, and Gemini into
+`system_instruction`, so a mid-conversation instruction changes the whole prefix
+there. A prompt below a provider's minimum cacheable length is not cached.
+
+## Responses cut off at the output limit
+
+A response that stopped because it reached the output cap raises
+`OutputLimitReachedError`: OpenAI `incomplete_details.reason="max_output_tokens"`,
+Anthropic `stop_reason="max_tokens"` or `"model_context_window_exceeded"`, Gemini
+`finishReason="MAX_TOKENS"` and Chat Completions `finish_reason="length"`. The
+provider billed it, so the service never retries it and tool emulation sends no
+correction. The error carries `partial` (the text and complete tool calls, or
+None), `usage`, `provider_reason` and the applied `output_budget`. A tool call
+cut off mid-arguments is dropped from the partial response.
 
 ## Output budgets
 

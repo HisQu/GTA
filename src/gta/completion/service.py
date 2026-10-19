@@ -14,6 +14,7 @@ from .errors import (
     ContextTooLongError,
     DeadlineExceededError,
     InvalidRequestError,
+    OutputLimitReachedError,
     ProviderRequestTimeoutError,
     RateLimitedError,
     UnavailableError,
@@ -200,6 +201,10 @@ class CompletionService:
                     if applied is not None:
                         response = response.model_copy(update={"output_budget": applied})
                     return response
+                except OutputLimitReachedError as error:
+                    # Billed output: never retried; the caller decides what to do next.
+                    error.output_budget = applied
+                    raise
                 except ContextTooLongError as error:
                     # The provider rejected the request before generating, so one
                     # refit from its own measurements cannot bill twice.

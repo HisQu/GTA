@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+from anthropic.types import ThinkingBlock, ToolUseBlock
 from google.genai import types as google_types
 from openai.types.responses import (
     ResponseFunctionToolCall,
@@ -184,7 +185,7 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
         await adapter.complete(continued, Credentials(api_key="x"))
         wire = create.call_args.kwargs["input"]
         self.assertEqual(
-            [item["role"] for item in wire[:3]], ["system", "developer", "user"]
+            [item["role"] for item in wire[:3]], ["developer", "developer", "user"]
         )
         self.assertEqual(
             wire[-1],
@@ -285,7 +286,10 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_anthropic_normalizes_cached_usage_and_tool_calls(self) -> None:
         raw = NS(
-            content=[NS(type="tool_use", id="a1", name="lookup", input={"q": "b"})],
+            content=[
+                ThinkingBlock(type="thinking", thinking="plan", signature="sig-1"),
+                ToolUseBlock(type="tool_use", id="a1", name="lookup", input={"q": "b"}),
+            ],
             usage=NS(
                 input_tokens=5,
                 output_tokens=2,
@@ -335,6 +339,12 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             [item["role"] for item in sent["messages"]], ["user", "assistant", "user"]
         )
         self.assertEqual(sent["messages"][-1]["content"][0]["tool_use_id"], "a1")
+        self.assertEqual(
+            sent["messages"][1]["content"][0],
+            {"type": "thinking", "thinking": "plan", "signature": "sig-1"},
+        )
+        self.assertEqual(sent["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(result.usage.cache_write_input_tokens, 3)
 
     async def test_rate_limit_error_is_sanitized_and_retry_after_preserved(
         self,

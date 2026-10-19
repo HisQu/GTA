@@ -89,7 +89,7 @@ async def test_retained_delta_preserves_full_roles_native_output_and_actual_usag
     assert sdk.calls[1]["input"] == [{"role": "user", "content": "Correction"}]
     native_output = result.message.provider_state.data["output"]
     reconstructed = sdk.calls[0]["input"] + native_output + sdk.calls[1]["input"]
-    assert reconstructed == [{"role": "system", "content": "Authored guidance"},
+    assert reconstructed == [{"role": "developer", "content": "Authored guidance"},
         {"role": "user", "content": "Question"}, *native_output, {"role": "user", "content": "Correction"}]
     assert len(json.dumps(sdk.calls[1]["input"])) < len(json.dumps(reconstructed))
     assert followup.usage.input_tokens == 70 and followup.usage.cached_input_tokens == 12
@@ -128,7 +128,7 @@ async def test_changed_authority_or_prefix_replays_all_native_context_before_one
     await owner.complete(second, credentials)
     assert sdk.create.await_count == 2 and sdk.retrieve.await_count == 0
     assert "previous_response_id" not in sdk.calls[1]
-    assert sdk.calls[1]["input"][0]["role"] == "system"
+    assert sdk.calls[1]["input"][0]["role"] == "developer"
     assert sdk.calls[1]["input"][-1] == {"role": "user", "content": "Correction"}
     assert len(sdk.calls[1]["input"]) == 4
 

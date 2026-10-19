@@ -14,7 +14,6 @@ from gta.model_definitions import (
 from ..models import (
     CompletionRequest,
     CompletionResponse,
-    Message,
     SamplingSettings,
     ToolCall,
     Usage,
@@ -25,13 +24,30 @@ from ..service import Credentials
 from ._common import (
     client_timeout,
     close_provider_client,
+    finished_response,
     json_arguments,
+    parsed_tool_call,
     require_api,
-    tool_arguments,
     translate_error,
 )
 
 KISSKI_BASE_URL = DEFAULT_KISSKI_BASE_URL
+# Chat Completions reports a response cut off at max_tokens as "length".
+LENGTH_LIMIT_REASON = "length"
+
+
+def chat_usage(raw_usage: Any) -> Usage:
+    """Cached and reasoning counts are optional extensions; absent means unknown."""
+    if raw_usage is None:
+        return Usage()
+    prompt_details = getattr(raw_usage, "prompt_tokens_details", None)
+    completion_details = getattr(raw_usage, "completion_tokens_details", None)
+    return Usage(
+        input_tokens=getattr(raw_usage, "prompt_tokens", None),
+        output_tokens=getattr(raw_usage, "completion_tokens", None),
+        cached_input_tokens=getattr(prompt_details, "cached_tokens", None),
+        reasoning_tokens=getattr(completion_details, "reasoning_tokens", None),
+    )
 
 
 def _default_client(**kwargs: Any) -> Any:
@@ -137,29 +153,19 @@ class KISSKIAdapter:
             raw = await client.chat.completions.create(**params)
             choice = raw.choices[0]
             returned = choice.message
-            calls = tuple(
-                ToolCall(
-                    id=call.id,
-                    name=call.function.name,
-                    arguments=tool_arguments(call.function.arguments),
-                )
-                for call in (getattr(returned, "tool_calls", None) or ())
-            )
-            raw_usage = getattr(raw, "usage", None)
-            details = getattr(raw_usage, "prompt_tokens_details", None)
-            usage = Usage(
-                input_tokens=getattr(raw_usage, "prompt_tokens", None),
-                output_tokens=getattr(raw_usage, "completion_tokens", None),
-                cached_input_tokens=getattr(details, "cached_tokens", None),
-            )
-            return CompletionResponse(
+            length_limited = choice.finish_reason == LENGTH_LIMIT_REASON
+            calls: list[ToolCall] = []
+            for raw_call in getattr(returned, "tool_calls", None) or ():
+                call = parsed_tool_call(raw_call.id, raw_call.function.name,
+                                        raw_call.function.arguments, length_limited=length_limited)
+                if call is not None:
+                    calls.append(call)
+            return finished_response(
+                content=returned.content, calls=tuple(calls), state=None,
+                usage=chat_usage(getattr(raw, "usage", None)),
+                length_limited=length_limited, provider_reason=choice.finish_reason,
                 runtime_facts=completion_runtime_facts(self, sdk_name="openai"
                     if self.client_factory is _default_client else None),
-                message=Message(
-                    role="assistant", content=returned.content, tool_calls=calls
-                ),
-                usage=usage,
-                finish_reason=choice.finish_reason,
                 provider_model=getattr(raw, "model", None),
                 request_id=getattr(raw, "_request_id", None),
                 sampling=sampling,
