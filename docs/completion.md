@@ -229,6 +229,25 @@ model-independent character heuristic marked as an estimate, unsuitable for a
 hard context-limit guarantee. `gta.capabilities` remains the single model
 catalogue; selected personal connections use its explicit credentials contract.
 
+## Output budgets
+
+A request may carry `output_budget=OutputBudgetPolicy(context_window_tokens=...,
+prompt_tokens=..., safety_margin_tokens=1024)`. The service then sends
+`min(max_output_tokens, window - prompt - margin)` and returns the applied cap as
+`CompletionResponse.output_budget` (effective and configured cap, inputs, source).
+`prompt_tokens` must be measured, by a provider token count or the caller's
+tokenizer; `estimate_tokens` is not a measurement. An unknown window or prompt
+size gives no window cap, only the configured one. A prompt that leaves no room
+raises `ContextTooLongError` before any provider call. The policy never reaches
+the provider wire or a retained-session binding.
+
+A provider can reject a request for context overflow and report its own window
+and prompt count; vLLM-based OpenAI-compatible servers such as KISSKI do. The
+error then carries `context_window_tokens` and `prompt_tokens`, and the service
+retries once with the refitted cap (at least 512 tokens). The rejected request
+generated nothing, so the refit does not bill twice. Other overflow errors are
+not retried.
+
 ## Observed runtime facts
 
 A completion may carry `runtime_facts: CompletionRuntimeFacts`. The frozen DTO
