@@ -41,5 +41,10 @@ jobs:
           tests/test_completion_tools.py tests/test_completion_providers.py
           tests/test_completion_review.py tests/test_completion_local_probe.py
           tests/test_completion_claude_local.py tests/test_explicit_catalog.py tests/conftest.py
+          src/gta/serve src/gta/cli.py tests/test_completion_budget.py
+          tests/test_completion_output_limit.py tests/test_completion_prompt_caching.py
+          tests/test_completion_streaming.py tests/test_completion_discovery.py
+          tests/test_completion_quota.py tests/test_serve_stdio.py tests/test_model_details.py
+          tests/support/provider_streams.py tests/support/fake_chat_server.py
       - name: Completion types
-        run: uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion src/gta/capabilities.py src/gta/model_filter.py
+        run: uv run --no-sync mypy --strict --follow-imports=silent src/gta/completion src/gta/serve src/gta/cli.py src/gta/capabilities.py src/gta/model_filter.py
