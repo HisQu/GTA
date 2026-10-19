@@ -99,6 +99,9 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ProviderRequestTimeoutError):
             await first
         release.set()
+        # The released limiter admits the next call; a generous deadline keeps this
+        # independent of Python 3.10's 15.6 ms monotonic clock on Windows.
+        service.policy = RetryPolicy(1, 5, 0, 0)
         self.assertEqual((await service.complete(request())).message.content, "done")
 
     async def test_cancellation_releases_limiter(self):
