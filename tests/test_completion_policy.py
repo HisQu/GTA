@@ -31,6 +31,7 @@ from gta.completion.providers import (
     KISSKIAdapter,
     create_api_completion_service,
 )
+from tests.support.provider_streams import FakeStream, chat_chunks
 
 PROVIDERS = Path(__file__).resolve().parents[1] / "src" / "gta" / "completion" / "providers"
 
@@ -188,11 +189,11 @@ class KisskiSamplingTests(unittest.IsolatedAsyncioTestCase):
 
         async def create(**params):
             sent.append(params)
-            return NS(
+            return FakeStream(chat_chunks(NS(
                 choices=[NS(message=NS(content="ok", tool_calls=None), finish_reason="stop")],
                 usage=None,
                 model=req.model,
-            )
+            )))
 
         def factory(**kwargs):
             made.append(kwargs)

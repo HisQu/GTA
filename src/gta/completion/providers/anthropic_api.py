@@ -10,10 +10,18 @@ https://platform.claude.com/docs/en/build-with-claude/prompt-caching.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any, cast
 
 from ..errors import GTAProviderError, InvalidRequestError, UnavailableError
+from ..events import (
+    CompletionEvent,
+    ReasoningDeltaEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+    closing_events,
+    final_response,
+)
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
 from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
@@ -21,6 +29,7 @@ from ..service import Credentials
 from ._common import (
     client_timeout,
     close_provider_client,
+    complete_tool_call,
     finished_response,
     json_arguments,
     native_state,
@@ -168,6 +177,12 @@ class AnthropicAdapter:
     async def complete(
         self, request: CompletionRequest, credentials: Credentials | None
     ) -> CompletionResponse:
+        return await final_response(self.stream(request, credentials))
+
+    async def stream(
+        self, request: CompletionRequest, credentials: Credentials | None
+    ) -> AsyncIterator[CompletionEvent]:
+        """Text and thinking deltas, complete tool calls, then usage and the response."""
         key = require_api(
             request, credentials, "anthropic", native_tools=self.native_tools
         )
@@ -181,11 +196,26 @@ class AnthropicAdapter:
             client = self.client_factory(
                 api_key=key, max_retries=0, timeout=self.client_timeout_seconds
             )
-            raw = await client.messages.create(**params)
-            return completed_response(raw, request).model_copy(update={
+            # Leaving the stream's context closes the provider connection.
+            async with client.messages.stream(**params) as events:
+                async for event in events:
+                    kind = getattr(event, "type", None)
+                    if kind == "text" and event.text:
+                        yield TextDeltaEvent(text=event.text)
+                    elif kind == "thinking" and event.thinking:
+                        yield ReasoningDeltaEvent(text=event.thinking)
+                    elif kind == "content_block_stop" and event.content_block.type == "tool_use":
+                        block = event.content_block
+                        call = complete_tool_call(block.id, block.name, block.input)
+                        if call is not None:
+                            yield ToolCallEvent(call=call)
+                raw = await events.get_final_message()
+            response = completed_response(raw, request).model_copy(update={
                 "runtime_facts": completion_runtime_facts(
                     self, sdk_name="anthropic" if self.client_factory is _default_client else None),
             })
+            for closing in closing_events(response):
+                yield closing
         except Exception as error:
             if isinstance(error, GTAProviderError):
                 raise

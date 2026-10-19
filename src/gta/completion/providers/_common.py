@@ -106,6 +106,11 @@ def parsed_tool_call(
         raise
 
 
+def complete_tool_call(call_id: str, name: str, raw_arguments: Any) -> ToolCall | None:
+    """A streamed tool call whose arguments parse; otherwise the final response decides."""
+    return parsed_tool_call(call_id, name, raw_arguments, length_limited=True)
+
+
 def native_state(request: CompletionRequest, data: dict[str, Any]) -> SessionState:
     """Provider output to replay unchanged, bound to this request's identity."""
     return SessionState(

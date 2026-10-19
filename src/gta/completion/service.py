@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import weakref
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from typing_extensions import Self
 
@@ -19,6 +20,13 @@ from .errors import (
     RateLimitedError,
     UnavailableError,
 )
+from .events import (
+    CompletionEvent,
+    ResponseEvent,
+    close_events,
+    events_from_response,
+    final_response,
+)
 from .models import (
     CompletionRequest,
     CompletionResponse,
@@ -26,6 +34,7 @@ from .models import (
     OutputBudgetPolicy,
 )
 from .policy import RetryPolicy, default_retry_policy, validate_deadline
+from .streaming import CancelAfter, relay
 
 __all__ = [
     "CompletionAdapter",
@@ -92,6 +101,35 @@ def shared_limiter() -> CompletionLimiter:
     return limiter
 
 
+@dataclass(frozen=True, slots=True)
+class _Call:
+    """What every attempt of one service call shares."""
+
+    request: CompletionRequest
+    credentials: Credentials | None
+    policy: RetryPolicy
+    deadline: float
+    budget: OutputBudget | None
+    margin: int
+
+
+def _checked(
+    response: CompletionResponse, request: CompletionRequest, budget: OutputBudget | None,
+) -> CompletionResponse:
+    """Reject provider state bound to another identity; attach the applied budget."""
+    identity = (request.provider, request.model, request.connection_mode)
+    if response.session is not None and (
+        response.session.provider, response.session.model, response.session.connection_mode,
+    ) != identity:
+        raise InvalidRequestError("Response session identity does not match request")
+    state = response.message.provider_state
+    if state is not None and (state.provider, state.model, state.connection_mode) != identity:
+        raise InvalidRequestError("Response message state identity does not match request")
+    if budget is not None:
+        response = response.model_copy(update={"output_budget": budget})
+    return response
+
+
 class CompletionService:
     def __init__(
         self,
@@ -112,14 +150,19 @@ class CompletionService:
             return self.policy
         return default_retry_policy(request.provider, request.connection_mode)
 
-    async def complete(
+    def stream(
         self,
         request: CompletionRequest,
         credentials: Credentials | None = None,
         *,
         deadline_seconds: float | None = None,
-    ) -> CompletionResponse:
-        """Complete within GTA's policy and, if given, the caller's own deadline."""
+    ) -> AsyncIterator[CompletionEvent]:
+        """Stream one completion's events within GTA's policy and the caller's deadline.
+
+        Read the events, then close the stream (``aclose``) or read it to the end;
+        closing it early or cancelling the reader closes the provider stream. A call
+        is retried only before its first event; after that a failure is raised.
+        """
         if self._closed:
             raise RuntimeError("CompletionService is closed")
         if not isinstance(request, CompletionRequest):
@@ -133,113 +176,122 @@ class CompletionService:
         caller_bound = deadline_seconds is not None and deadline_seconds < total
         if deadline_seconds is not None:
             total = min(total, deadline_seconds)
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + total
+        call = _Call(request=request, credentials=credentials, policy=policy,
+                     deadline=asyncio.get_running_loop().time() + total,
+                     budget=budget, margin=margin)
 
-        def timed_out() -> ProviderRequestTimeoutError:
-            error = DeadlineExceededError if caller_bound else ProviderRequestTimeoutError
-            return error(
-                provider=request.provider, model=request.model, timeout_seconds=total
-            )
-
-        async def attempt(candidate_request: CompletionRequest) -> CompletionResponse:
-            limit = policy.request_timeout_seconds
-            if limit is None or deadline - loop.time() <= limit:
-                return await self.adapter.complete(candidate_request, credentials)
+        async def produce(emit: Callable[[CompletionEvent], Awaitable[None]]) -> None:
             try:
-                return await asyncio.wait_for(
-                    self.adapter.complete(candidate_request, credentials), limit
+                with CancelAfter(call.deadline):
+                    if request.tools and request.tool_mode == "emulated":
+                        from .tools import complete_emulated
+
+                        response = await complete_emulated(
+                            request,
+                            lambda candidate: final_response(self._attempts(call, candidate)),
+                        )
+                        for event in events_from_response(response):
+                            await emit(event)
+                    else:
+                        async for event in self._attempts(call, request):
+                            await emit(event)
+            except TimeoutError as error:
+                kind = DeadlineExceededError if caller_bound else ProviderRequestTimeoutError
+                raise kind(provider=request.provider, model=request.model,
+                           timeout_seconds=total) from error
+
+        return relay(produce)
+
+    async def complete(
+        self,
+        request: CompletionRequest,
+        credentials: Credentials | None = None,
+        *,
+        deadline_seconds: float | None = None,
+    ) -> CompletionResponse:
+        """Complete within GTA's policy and, if given, the caller's own deadline."""
+        return await final_response(
+            self.stream(request, credentials, deadline_seconds=deadline_seconds))
+
+    def _adapter_events(
+        self, request: CompletionRequest, credentials: Credentials | None,
+    ) -> AsyncIterator[CompletionEvent]:
+        streaming = getattr(self.adapter, "stream", None)
+        if streaming is not None:
+            return cast(AsyncIterator[CompletionEvent], streaming(request, credentials))
+
+        async def whole() -> AsyncIterator[CompletionEvent]:
+            response = await self.adapter.complete(request, credentials)
+            if not isinstance(response, CompletionResponse):
+                raise InvalidRequestError("Adapter must return CompletionResponse")
+            for event in events_from_response(response):
+                yield event
+
+        return whole()
+
+    async def _attempts(
+        self, call: _Call, request: CompletionRequest,
+    ) -> AsyncIterator[CompletionEvent]:
+        """One request's events, with retries before its first event and one refit."""
+        loop = asyncio.get_running_loop()
+        policy = call.policy
+        delay = policy.initial_delay_seconds
+        applied: OutputBudget | None = call.budget
+        refitted = False
+        candidate = request
+        for number in range(policy.max_attempts):
+            started = False
+            limit = policy.request_timeout_seconds
+            attempt_deadline = (
+                loop.time() + limit
+                if limit is not None and call.deadline - loop.time() > limit else None
+            )
+            try:
+                async with self.limiter.semaphore(candidate.provider, candidate.model):
+                    events = self._adapter_events(candidate, call.credentials)
+                    try:
+                        with CancelAfter(attempt_deadline):
+                            async for event in events:
+                                if isinstance(event, ResponseEvent):
+                                    event = ResponseEvent(response=_checked(
+                                        event.response, candidate, applied))
+                                started = True
+                                yield event
+                    except TimeoutError as error:
+                        raise ProviderRequestTimeoutError(
+                            provider=request.provider, model=request.model,
+                            timeout_seconds=cast(float, limit),
+                        ) from error
+                    finally:
+                        await close_events(events)
+                return
+            except OutputLimitReachedError as error:
+                # Billed output: never retried; the caller decides what to do next.
+                error.output_budget = applied
+                raise
+            except ContextTooLongError as error:
+                # The provider rejected the request before generating, so one
+                # refit from its own measurements cannot bill twice.
+                refit = None if refitted or started else refit_after_overflow(
+                    candidate, error, safety_margin_tokens=call.margin,
                 )
-            except asyncio.TimeoutError as error:
-                raise ProviderRequestTimeoutError(
-                    provider=request.provider,
-                    model=request.model,
-                    timeout_seconds=limit,
-                ) from error
-
-        async def run(
-            candidate_request: CompletionRequest = request,
-        ) -> CompletionResponse:
-            delay = policy.initial_delay_seconds
-            applied: OutputBudget | None = budget
-            refitted = False
-            for number in range(policy.max_attempts):
-                try:
-                    async with self.limiter.semaphore(
-                        candidate_request.provider, candidate_request.model
-                    ):
-                        response = await attempt(candidate_request)
-                    if not isinstance(response, CompletionResponse):
-                        raise InvalidRequestError(
-                            "Adapter must return CompletionResponse"
-                        )
-                    if response.session is not None and (
-                        response.session.provider,
-                        response.session.model,
-                        response.session.connection_mode,
-                    ) != (
-                        candidate_request.provider,
-                        candidate_request.model,
-                        candidate_request.connection_mode,
-                    ):
-                        raise InvalidRequestError(
-                            "Response session identity does not match request"
-                        )
-                    state = response.message.provider_state
-                    if state is not None and (
-                        state.provider,
-                        state.model,
-                        state.connection_mode,
-                    ) != (
-                        candidate_request.provider,
-                        candidate_request.model,
-                        candidate_request.connection_mode,
-                    ):
-                        raise InvalidRequestError(
-                            "Response message state identity does not match request"
-                        )
-                    if applied is not None:
-                        response = response.model_copy(update={"output_budget": applied})
-                    return response
-                except OutputLimitReachedError as error:
-                    # Billed output: never retried; the caller decides what to do next.
-                    error.output_budget = applied
+                if refit is None or number + 1 == policy.max_attempts:
                     raise
-                except ContextTooLongError as error:
-                    # The provider rejected the request before generating, so one
-                    # refit from its own measurements cannot bill twice.
-                    refit = None if refitted else refit_after_overflow(
-                        candidate_request, error, safety_margin_tokens=margin,
-                    )
-                    if refit is None or number + 1 == policy.max_attempts:
-                        raise
-                    candidate_request, applied = refit
-                    refitted = True
-                except (RateLimitedError, UnavailableError) as error:
-                    if number + 1 == policy.max_attempts:
-                        raise
-                    wait = (
-                        error.retry_after
-                        if isinstance(error, RateLimitedError)
-                        and error.retry_after is not None
-                        else min(delay, policy.max_delay_seconds)
-                    )
-                    if wait > deadline - loop.time():
-                        raise
-                    await asyncio.sleep(wait)
-                    delay = min(delay * 2, policy.max_delay_seconds)
-            raise AssertionError("Unreachable retry state")
-
-        try:
-            if request.tools and request.tool_mode == "emulated":
-                from .tools import complete_emulated
-
-                operation = complete_emulated(request, run)
-            else:
-                operation = run()
-            return await asyncio.wait_for(operation, total)
-        except asyncio.TimeoutError as error:
-            raise timed_out() from error
+                candidate, applied = refit
+                refitted = True
+            except (RateLimitedError, UnavailableError) as error:
+                if started or number + 1 == policy.max_attempts:
+                    raise
+                wait = (
+                    error.retry_after
+                    if isinstance(error, RateLimitedError) and error.retry_after is not None
+                    else min(delay, policy.max_delay_seconds)
+                )
+                if wait > call.deadline - loop.time():
+                    raise
+                await asyncio.sleep(wait)
+                delay = min(delay * 2, policy.max_delay_seconds)
+        raise AssertionError("Unreachable retry state")
 
     async def close(self) -> None:
         if not self._closed:
