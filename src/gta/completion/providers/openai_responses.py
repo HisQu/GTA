@@ -47,6 +47,8 @@ from ._common import (
 )
 from .openai_sessions import OpenAISessions, ResponseCursor
 
+# Changes when this adapter's wire translation changes; capability probes are keyed on it.
+ADAPTER_VERSION = "openai-responses/2"
 ENCRYPTED_REASONING = "reasoning.encrypted_content"
 REASONING_DELTAS = frozenset({
     "response.reasoning_summary_text.delta", "response.reasoning_text.delta",

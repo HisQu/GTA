@@ -6,7 +6,7 @@ import asyncio
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from typing_extensions import Self
 
@@ -35,6 +35,9 @@ from .models import (
 )
 from .policy import RetryPolicy, default_retry_policy, validate_deadline
 from .streaming import CancelAfter, relay
+
+if TYPE_CHECKING:
+    from .discovery.status import RouteStatusBoard
 
 __all__ = [
     "CompletionAdapter",
@@ -137,8 +140,11 @@ class CompletionService:
         *,
         limiter: CompletionLimiter | None = None,
         policy: RetryPolicy | None = None,
+        status: RouteStatusBoard | None = None,
     ) -> None:
         self.adapter = adapter
+        # Calls that name a route_id record their outcome here.
+        self.status = status
         self.limiter = limiter if limiter is not None else CompletionLimiter()
         # None means GTA's default for each request's provider and connection mode.
         self.policy = policy
@@ -156,12 +162,14 @@ class CompletionService:
         credentials: Credentials | None = None,
         *,
         deadline_seconds: float | None = None,
+        route_id: str | None = None,
     ) -> AsyncIterator[CompletionEvent]:
         """Stream one completion's events within GTA's policy and the caller's deadline.
 
         Read the events, then close the stream (``aclose``) or read it to the end;
         closing it early or cancelling the reader closes the provider stream. A call
         is retried only before its first event; after that a failure is raised.
+        With ``route_id`` and a status board, the call's outcome updates that route.
         """
         if self._closed:
             raise RuntimeError("CompletionService is closed")
@@ -181,6 +189,16 @@ class CompletionService:
                      budget=budget, margin=margin)
 
         async def produce(emit: Callable[[CompletionEvent], Awaitable[None]]) -> None:
+            try:
+                await produce_events(emit)
+            except BaseException as error:
+                if self.status is not None and route_id is not None:
+                    self.status.record(route_id, error)
+                raise
+            if self.status is not None and route_id is not None:
+                self.status.record(route_id, None)
+
+        async def produce_events(emit: Callable[[CompletionEvent], Awaitable[None]]) -> None:
             try:
                 with CancelAfter(call.deadline):
                     if request.tools and request.tool_mode == "emulated":
@@ -208,10 +226,11 @@ class CompletionService:
         credentials: Credentials | None = None,
         *,
         deadline_seconds: float | None = None,
+        route_id: str | None = None,
     ) -> CompletionResponse:
         """Complete within GTA's policy and, if given, the caller's own deadline."""
-        return await final_response(
-            self.stream(request, credentials, deadline_seconds=deadline_seconds))
+        return await final_response(self.stream(
+            request, credentials, deadline_seconds=deadline_seconds, route_id=route_id))
 
     def _adapter_events(
         self, request: CompletionRequest, credentials: Credentials | None,

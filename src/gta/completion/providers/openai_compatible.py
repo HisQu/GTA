@@ -40,6 +40,8 @@ from ._common import (
     translate_error,
 )
 
+# Changes when this adapter's wire translation changes; capability probes are keyed on it.
+ADAPTER_VERSION = "chat-completions/2"
 KISSKI_BASE_URL = DEFAULT_KISSKI_BASE_URL
 # Chat Completions reports a response cut off at max_tokens as "length".
 LENGTH_LIMIT_REASON = "length"

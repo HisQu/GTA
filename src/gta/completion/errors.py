@@ -75,6 +75,22 @@ class OutputLimitReachedError(GTAProviderError):
         super().__init__("Response stopped at the output token limit")
 
 
+class InsufficientCreditsError(GTAProviderError):
+    """The route has run out of credits, spend limit or quota.
+
+    Retrying will not help until the account changes or the quota resets;
+    ``retry_after`` is the reset time where the provider states it.
+    """
+
+    code = "insufficient_credits"
+
+    def __init__(
+        self, message: str = "Provider credits or quota exhausted", *, retry_after: float | None = None,
+    ) -> None:
+        self.retry_after = retry_after
+        super().__init__(message)
+
+
 class RateLimitedError(GTAProviderError):
     code = "rate_limited"
 
@@ -96,6 +112,7 @@ __all__ = [
     "AuthenticationError",
     "ContextTooLongError",
     "GTAProviderError",
+    "InsufficientCreditsError",
     "InvalidRequestError",
     "OutputLimitReachedError",
     "ProviderCleanupError",
