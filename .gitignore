@@ -14,3 +14,4 @@ logs/
 *.egg-info/
 build/
 dist/
+.gta/

@@ -57,6 +57,7 @@ class KisskiAssistantImplementation:
         assistant_id: Optional[str] = None,
         *,
         base_url: str,
+        fallback_model: Optional[str] = None,
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ) -> None:
@@ -69,6 +70,8 @@ class KisskiAssistantImplementation:
         )
         self.initial_model_name = model_name
         self.current_model_name = model_name
+        self.fallback_model = fallback_model
+        self.is_on_fallback_model = False
         self.local_assistant_id = assistant_id or f"local_kisski_asst_{uuid.uuid4().hex}"
         self.system_instruction: Optional[str] = None
         self.thread_id: Optional[str] = None
@@ -153,7 +156,15 @@ class KisskiAssistantImplementation:
                     timeout_seconds=self.timeout_seconds,
                 ) from exc
 
-        response = await _call()
+        try:
+            response = await _call()
+        except RateLimitError:
+            if self.fallback_model and not self.is_on_fallback_model:
+                logger.info("KISSKI rate limit for %s; switching to fallback model %s", self.current_model_name, self.fallback_model)
+                self.current_model_name = self.fallback_model
+                self.is_on_fallback_model = True
+                return await self.submit_message_to_assistant(message_content, active_thread_id)
+            raise
         response_text = response.choices[0].message.content or ""
 
         self._log_message(active_thread_id, "user", message_content)

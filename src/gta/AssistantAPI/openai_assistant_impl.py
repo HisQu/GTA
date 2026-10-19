@@ -46,6 +46,7 @@ class OpenAIAssistantImplementation:
         api_key: str,
         assistant_id: Optional[str] = None,
         *,
+        fallback_model: Optional[str] = None,
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ) -> None:
@@ -53,6 +54,8 @@ class OpenAIAssistantImplementation:
         self.assistant_id = assistant_id or f"local_asst_{os.urandom(4).hex()}"
 
         self.current_model: str = "gpt-4o"
+        self.fallback_model = fallback_model
+        self.is_on_fallback_model = False
         self.system_instructions: Optional[str] = None
         self.tools_config: List[Dict[str, Any]] = []
         self.attached_file_ids: List[str] = []
@@ -183,7 +186,15 @@ class OpenAIAssistantImplementation:
                     return await self.client.responses.create(**create_kwargs)
                 raise
 
-        response = await _call()
+        try:
+            response = await _call()
+        except RateLimitError:
+            if self.fallback_model and not self.is_on_fallback_model:
+                logger.info("OpenAI rate limit for %s; switching to fallback model %s", self.current_model, self.fallback_model)
+                self.current_model = self.fallback_model
+                self.is_on_fallback_model = True
+                return await self.submit_message_to_assistant(text, active_thread_id)
+            raise
 
         # Log only after success to avoid duplicate history entries on retry.
         self._log_message(active_thread_id, "user", text)

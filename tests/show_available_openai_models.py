@@ -16,14 +16,30 @@ async def list_available_models():
     print("Available OpenAI Models:")
     print("-" * 60)
     
+    excluded_fragments = (
+        "audio",
+        "realtime",
+        "tts",
+        "transcribe",
+        "image",
+        "dall-e",
+        "whisper",
+        "embedding",
+        "moderation",
+    )
+
     models = client.models.list()
     
-    chat_models = []
-    for model in models.data:
-        model_id = model.id
-        # Filter for GPT models that are likely chat models
-        if any(prefix in model_id for prefix in ['gpt-', 'o1-', 'o3-', 'chatgpt']):
-            chat_models.append(model)
+    # Keep models with unknown or supported chat capability. Exclude only
+    # known non-chat model families and models explicitly marked as
+    # ``supports_chat=False`` by a provider capability response.
+    chat_models = [
+        model
+        for model in models.data
+        if not any(fragment in model.id.lower() for fragment in excluded_fragments)
+        and getattr(model, "supports_chat", None) is not False
+    ]
+
     
     
     print(f"Found {len(chat_models)} chat models:\n")

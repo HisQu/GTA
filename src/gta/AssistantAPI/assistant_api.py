@@ -9,15 +9,15 @@ sys.path.append(ROOT_DIR)
 import asyncio
 import logging
 
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from gta.model_definitions import (
-    Provider,
     resolve_model_api,
     OPENAI_API_KEY_ENV,
     GOOGLE_API_KEY_ENV,
     get_kisski_api_key,
     get_kisski_base_url,
+    validate_provider,
 )
 from gta.capabilities import (
     ModelCapabilities,
@@ -55,7 +55,11 @@ class AssistantAPIClient:
         model_name_for_creation: str,
         assistant_id: Optional[str] = None,
         *,
-        provider: Provider,
+        provider: Literal["openai", "google", "kisski"],
+        # Documentation: Keep provider-specific fallback examples in the
+        # README.md AssistantAPI section aligned with this parameter. Document
+        # that it is opt-in and activated only after a quota/rate-limit error.
+        fallback_model: str | None = None,
         max_retries: int = 3,
         retry_max_wait: float = 60.0,
     ):
@@ -64,6 +68,11 @@ class AssistantAPIClient:
         ----------
         provider:
             Provider serving the raw model ID: openai, google, or kisski.
+        fallback_model:
+            Optional model from the same provider to use after the primary
+            model is quota- or rate-limited (HTTP 429). No fallback is
+            selected implicitly. Provider implementations may add more
+            provider-specific fallback conditions.
         max_retries:
             Maximum total number of attempts (initial attempt + retries) for
             transient API errors (503, 429, connection errors).
@@ -73,6 +82,10 @@ class AssistantAPIClient:
         """
         self.initial_model_name = model_name_for_creation
         self.resolved_model_name, self.api_type = resolve_model_api(model_name_for_creation, provider)
+        self.fallback_model = fallback_model
+        self.resolved_fallback_model: str | None = None
+        if fallback_model is not None:
+            self.resolved_fallback_model, _ = resolve_model_api(fallback_model, provider)
         logger.info(f"AssistantAPIClient initialising for {self.api_type} with model '{self.resolved_model_name}' (user specified: '{model_name_for_creation}')")
 
         self.assistant_id: Optional[str] = assistant_id
@@ -87,12 +100,15 @@ class AssistantAPIClient:
             api_key = os.getenv(OPENAI_API_KEY_ENV)
             if not api_key:
                 raise EnvironmentError(f"Environment variable {OPENAI_API_KEY_ENV} not set for OpenAI.")
-            self.impl = OpenAIAssistantImplementation(
-                api_key=api_key,
-                assistant_id=self.assistant_id,
-                max_retries=max_retries,
-                retry_max_wait=retry_max_wait,
-            )
+            openai_kwargs: dict[str, Any] = {
+                "api_key": api_key,
+                "assistant_id": self.assistant_id,
+                "max_retries": max_retries,
+                "retry_max_wait": retry_max_wait,
+            }
+            if self.resolved_fallback_model is not None:
+                openai_kwargs["fallback_model"] = self.resolved_fallback_model
+            self.impl = OpenAIAssistantImplementation(**openai_kwargs)
         elif self.api_type == "google":
             api_key = os.getenv(GOOGLE_API_KEY_ENV)
             if not api_key:
@@ -102,6 +118,8 @@ class AssistantAPIClient:
                 api_key=api_key,
                 model_name=self.resolved_model_name,
                 assistant_id=self.assistant_id,
+                pro_model_name=self.resolved_model_name if self.resolved_fallback_model else None,
+                flash_model_name=self.resolved_fallback_model,
                 max_retries=max_retries,
                 retry_max_wait=retry_max_wait,
             )
@@ -109,14 +127,17 @@ class AssistantAPIClient:
             api_key = get_kisski_api_key()
             if not api_key:
                 raise EnvironmentError("Environment variable KISSKI_API_KEY not set for KISSKI.")
-            self.impl = KisskiAssistantImplementation(
-                api_key=api_key,
-                model_name=self.resolved_model_name,
-                assistant_id=self.assistant_id,
-                base_url=get_kisski_base_url(),
-                max_retries=max_retries,
-                retry_max_wait=retry_max_wait,
-            )
+            kisski_kwargs: dict[str, Any] = {
+                "api_key": api_key,
+                "model_name": self.resolved_model_name,
+                "assistant_id": self.assistant_id,
+                "base_url": get_kisski_base_url(),
+                "max_retries": max_retries,
+                "retry_max_wait": retry_max_wait,
+            }
+            if self.resolved_fallback_model is not None:
+                kisski_kwargs["fallback_model"] = self.resolved_fallback_model
+            self.impl = KisskiAssistantImplementation(**kisski_kwargs)
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.resolved_model_name}'.")
         logger.debug(f"Client implementation type: {type(self.impl).__name__}")
@@ -362,9 +383,8 @@ class AssistantAPIClient:
         return await _list_registered_model_capabilities(prefer_live=prefer_live)
 
     async def list_available_models(self, provider: Optional[str] = None) -> dict[str, list[str]]:
-        if provider not in (None, "openai", "google", "kisski"):
-            raise ValueError("provider must be one of: None, 'openai', 'google', 'kisski'")
-        return await _list_available_models(provider=provider)
+        validated_provider = validate_provider(provider) if provider is not None else None
+        return await _list_available_models(provider=validated_provider)
 
 
 # ---------------------------------------------------------------------------
@@ -395,7 +415,7 @@ async def _demo():
         if not os.getenv(GOOGLE_API_KEY_ENV):
             print(f"{GOOGLE_API_KEY_ENV} not set. Skipping Gemini demo.")
         else:
-            gemini_client = AssistantAPIClient(model_name_for_creation="models/gemini-2.5-pro", provider="google")
+            gemini_client = AssistantAPIClient(model_name_for_creation="models/gemini-2.5-pro", provider="google", fallback_model="models/gemini-2.5-flash")
             await gemini_client.init_assistant(name="Gemini Demo Assistant", instructions="You are a poetic and brief assistant.")
             
             await gemini_client.start_run(user_message="Hello, Gemini! Write a short poem about code.")

@@ -78,6 +78,24 @@ class TestOpenAIAssistantCreateKwargs(unittest.IsolatedAsyncioTestCase):
         user_messages = [m for m in history if m["role"] == "user" and m["content"] == "hello"]
         self.assertEqual(len(user_messages), 1)
 
+    async def test_switches_to_explicit_fallback_after_rate_limit(self) -> None:
+        impl = self._make_impl()
+        impl.fallback_model = "gpt-4o-mini"
+
+        rate_limit_exc = RateLimitError(
+            message="rate limit",
+            response=MagicMock(status_code=429, headers={}),
+            body={"error": {"message": "rate limit"}},
+        )
+        impl.client.responses.create = AsyncMock(side_effect=[rate_limit_exc, _make_response()])
+
+        await impl.submit_message_to_assistant("hello", "thread-1")
+
+        self.assertEqual(impl.client.responses.create.call_count, 2)
+        self.assertEqual(impl.client.responses.create.call_args_list[0].kwargs["model"], "gpt-4o")
+        self.assertEqual(impl.client.responses.create.call_args_list[1].kwargs["model"], "gpt-4o-mini")
+        self.assertTrue(impl.is_on_fallback_model)
+
 
 if __name__ == "__main__":
     unittest.main()
