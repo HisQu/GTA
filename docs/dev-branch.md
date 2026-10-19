@@ -43,7 +43,8 @@ restricted local Claude, Codex and Gemini") at `c7667e1`.
 
 ## Feature branches merged into `dev`
 
-Each is a stacked pull request, merged here once its tests passed.
+Each is a pull request, merged here once its tests passed. #26 to #29 are stacked;
+#30 targets `dev` directly.
 
 | PR | Branch | What it adds |
 |---|---|---|
@@ -51,6 +52,7 @@ Each is a stacked pull request, merged here once its tests passed.
 | #27 | `feat/streaming-events` | Typed streaming events from the service; one transport path per provider. |
 | #28 | `feat/capability-discovery` | Capability discovery with a persistent cache, the tool-use probe, credit and quota errors, route status. |
 | #29 | `feat/stdio-service` | `gta serve --stdio` (JSON-RPC 2.0) and `gta schema export`. |
+| #30 | `feat/tool-strict-mode` | Optional `ToolDefinition.strict`: OpenAI Responses sends `false` unless a caller sets it, KISSKI sends it only when set, Anthropic and Gemini ignore it. Stdio contract 1.1.0. |
 
 ## Open points
 
