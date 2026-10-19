@@ -10,7 +10,7 @@ https://developers.openai.com/api/docs/guides/prompt-caching.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any, cast
 
 from ..errors import (
@@ -18,7 +18,17 @@ from ..errors import (
     InvalidRequestError,
     ProviderCleanupError,
     ProviderRequestTimeoutError,
+    RateLimitedError,
     UnavailableError,
+)
+from ..events import (
+    CompletionEvent,
+    ReasoningDeltaEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+    close_events,
+    closing_events,
+    final_response,
 )
 from ..models import CompletionRequest, CompletionResponse, Message, ToolCall, Usage
 from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
@@ -27,6 +37,7 @@ from ..service import Credentials
 from ._common import (
     client_timeout,
     close_provider_client,
+    complete_tool_call,
     finished_response,
     json_arguments,
     native_state,
@@ -37,6 +48,9 @@ from ._common import (
 from .openai_sessions import OpenAISessions, ResponseCursor
 
 ENCRYPTED_REASONING = "reasoning.encrypted_content"
+REASONING_DELTAS = frozenset({
+    "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+})
 # Responses stops early with this incomplete reason when it reaches max_output_tokens.
 LENGTH_LIMIT_REASON = "max_output_tokens"
 
@@ -143,6 +157,15 @@ def completed_response(raw: Any, request: CompletionRequest) -> CompletionRespon
     )
 
 
+def failed_stream_error(code: object) -> GTAProviderError:
+    """A failure the provider reported inside an accepted stream; its code only."""
+    if code == "rate_limit_exceeded":
+        return RateLimitedError("Provider rate limit reached")
+    if code in ("server_error", "internal_error", None):
+        return UnavailableError("Provider stream failed")
+    return InvalidRequestError("Provider response failed")
+
+
 def refuses_encrypted_reasoning(error: Exception) -> bool:
     """A model without reasoning rejects ``include`` with a 400 naming that parameter."""
     return getattr(error, "status_code", None) == 400 and getattr(error, "param", None) == "include"
@@ -179,22 +202,28 @@ class OpenAIAdapter:
         # Models that refused encrypted reasoning once; they are not asked again.
         self._without_encrypted_reasoning: set[str] = set()
 
-    async def _create(self, client: Any, request: CompletionRequest, **context: Any) -> Any:
+    async def _open_stream(self, client: Any, request: CompletionRequest, **context: Any) -> Any:
         encrypted = request.model not in self._without_encrypted_reasoning
         try:
             return await client.responses.create(
-                **response_params(request, encrypted_reasoning=encrypted, **context))
+                **response_params(request, encrypted_reasoning=encrypted, **context), stream=True)
         except Exception as error:
             if not encrypted or not refuses_encrypted_reasoning(error):
                 raise
         # The refusal came before any generation, so asking again cannot bill twice.
         self._without_encrypted_reasoning.add(request.model)
         return await client.responses.create(
-            **response_params(request, encrypted_reasoning=False, **context))
+            **response_params(request, encrypted_reasoning=False, **context), stream=True)
 
     async def complete(
         self, request: CompletionRequest, credentials: Credentials | None
     ) -> CompletionResponse:
+        return await final_response(self.stream(request, credentials))
+
+    async def stream(
+        self, request: CompletionRequest, credentials: Credentials | None
+    ) -> AsyncIterator[CompletionEvent]:
+        """Text and reasoning deltas, complete tool calls, then usage and the response."""
         key = require_api(
             request, credentials, "openai", native_tools=self.native_tools
         )
@@ -211,18 +240,42 @@ class OpenAIAdapter:
             cursor = self._sessions.continuation(request, credentials)
             previous_id, offset = await _retained_prefix(client, cursor)
             submitted = True
-            raw = await self._create(client, request, offset=offset, previous_response_id=previous_id)
+            events = await self._open_stream(
+                client, request, offset=offset, previous_response_id=previous_id)
+            raw = None
+            try:
+                async for event in events:
+                    kind = getattr(event, "type", None)
+                    if kind == "response.output_text.delta" and event.delta:
+                        yield TextDeltaEvent(text=event.delta)
+                    elif kind in REASONING_DELTAS and event.delta:
+                        yield ReasoningDeltaEvent(text=event.delta)
+                    elif kind == "response.output_item.done" and event.item.type == "function_call":
+                        call = complete_tool_call(event.item.call_id, event.item.name, event.item.arguments)
+                        if call is not None:
+                            yield ToolCallEvent(call=call)
+                    elif kind in ("response.completed", "response.incomplete"):
+                        raw = event.response
+                    elif kind == "response.failed":
+                        raise failed_stream_error(getattr(getattr(event.response, "error", None), "code", None))
+                    elif kind == "error":
+                        raise failed_stream_error(getattr(event, "code", None))
+            finally:
+                await close_events(events)
+            if raw is None:
+                raise UnavailableError("Provider stream ended without a response")
             response = completed_response(raw, request)
             response_id = getattr(raw, "id", None)
             session = (self._sessions.issue(request, response.message, response_id, credentials)
                        if request.session_context is not None and getattr(raw, "store", None) is True
                        and getattr(raw, "status", None) == "completed"
                        and isinstance(response_id, str) and response_id else None)
-            return response.model_copy(update={
+            for closing in closing_events(response.model_copy(update={
                 "session": session,
                 "runtime_facts": completion_runtime_facts(
                     self, sdk_name="openai" if self.client_factory is _default_client else None),
-            })
+            })):
+                yield closing
         except Exception as error:
             translated = error if isinstance(error, GTAProviderError) else translate_error(
                 error,

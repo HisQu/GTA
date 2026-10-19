@@ -20,6 +20,7 @@ from gta.completion import (
     request_from_dict,
 )
 from gta.completion.providers import KISSKIAdapter
+from tests.support.provider_streams import chat_create
 
 _VLLM_OVERFLOW = (
     "This model's maximum context length is 32,768 tokens. However, you requested "
@@ -128,7 +129,7 @@ class MeasuredOverflowTranslationTests(unittest.IsolatedAsyncioTestCase):
             status_code = 400
             body = {"message": _VLLM_OVERFLOW, "type": "BadRequestError", "code": 400}
 
-        client = NS(chat=NS(completions=NS(create=AsyncMock(side_effect=BadRequestError()))),
+        client = NS(chat=NS(completions=NS(create=chat_create(BadRequestError()))),
                     close=AsyncMock())
         adapter = KISSKIAdapter(client_factory=lambda **_: client)
         request = CompletionRequest(provider="kisski", model="m", max_output_tokens=16_384,

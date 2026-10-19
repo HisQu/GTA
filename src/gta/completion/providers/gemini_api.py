@@ -8,11 +8,21 @@ https://ai.google.dev/gemini-api/docs/caching.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Mapping
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 from ..errors import GTAProviderError, InvalidRequestError
+from ..events import (
+    CompletionEvent,
+    ReasoningDeltaEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+    close_events,
+    closing_events,
+    final_response,
+)
 from ..models import CompletionRequest, CompletionResponse, ToolCall, Usage
 from ..policy import CLIENT_TIMEOUT_CEILING_SECONDS
 from ..runtime import completion_runtime_facts
@@ -20,6 +30,7 @@ from ..service import Credentials
 from ._common import (
     client_timeout,
     close_provider_client,
+    complete_tool_call,
     finished_response,
     json_arguments,
     native_state,
@@ -38,6 +49,10 @@ def _default_client(**kwargs: Any) -> Any:
     from google import genai
 
     return genai.Client(**kwargs)
+
+
+def _local_call_id() -> str:
+    return f"{LOCAL_CALL_PREFIX}{uuid4().hex}"
 
 
 def _provider_call_id(call_id: str | None) -> str | None:
@@ -127,8 +142,14 @@ def finish_reason_name(candidate: Any) -> str | None:
     return str(getattr(finish, "value", finish))
 
 
-def completed_response(raw: Any, request: CompletionRequest) -> CompletionResponse:
-    """The assistant turn, or OutputLimitReachedError when it stopped at the cap."""
+def completed_response(
+    raw: Any, request: CompletionRequest, *, local_call_ids: Mapping[int, str] | None = None,
+) -> CompletionResponse:
+    """The assistant turn, or OutputLimitReachedError when it stopped at the cap.
+
+    ``local_call_ids`` keeps the IDs already streamed for calls Gemini left unnamed,
+    keyed by part index.
+    """
     candidates = getattr(raw, "candidates", None) or []
     if not candidates:
         raise InvalidRequestError("Provider returned no candidate")
@@ -149,13 +170,13 @@ def completed_response(raw: Any, request: CompletionRequest) -> CompletionRespon
         if getattr(part, "text", None) and not getattr(part, "thought", False)
     )
     calls: list[ToolCall] = []
-    for part in native_content_parts:
+    for index, part in enumerate(native_content_parts):
         function_call = getattr(part, "function_call", None)
         if function_call is None:
             continue
+        call_id = function_call.id or (local_call_ids or {}).get(index) or _local_call_id()
         call = parsed_tool_call(
-            function_call.id or f"{LOCAL_CALL_PREFIX}{uuid4().hex}", function_call.name,
-            function_call.args or {}, length_limited=length_limited,
+            call_id, function_call.name, function_call.args or {}, length_limited=length_limited,
         )
         if call is not None:
             calls.append(call)
@@ -185,6 +206,15 @@ class GeminiAdapter:
     async def complete(
         self, request: CompletionRequest, credentials: Credentials | None
     ) -> CompletionResponse:
+        return await final_response(self.stream(request, credentials))
+
+    async def stream(
+        self, request: CompletionRequest, credentials: Credentials | None
+    ) -> AsyncIterator[CompletionEvent]:
+        """Text and thought deltas, complete function calls, then usage and the response.
+
+        Returned parts are kept as received, signatures included, for unchanged replay.
+        """
         key = require_api(
             request, credentials, "google", native_tools=self.native_tools
         )
@@ -202,11 +232,49 @@ class GeminiAdapter:
                     retry_options=types.HttpRetryOptions(attempts=1), timeout=int(self.client_timeout_seconds * 1000)
                 ),
             )
-            raw = await client.aio.models.generate_content(**generate_content_args(request))
-            return completed_response(raw, request).model_copy(update={
+            chunks = await client.aio.models.generate_content_stream(**generate_content_args(request))
+            parts: list[Any] = []
+            local_ids: dict[int, str] = {}
+            last = SimpleNamespace(finish_reason=None, usage_metadata=None,
+                                   model_version=None, response_id=None)
+            try:
+                async for chunk in chunks:
+                    candidates = getattr(chunk, "candidates", None) or []
+                    candidate = candidates[0] if candidates else None
+                    content = getattr(candidate, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        parts.append(part)
+                        text = getattr(part, "text", None)
+                        if text:
+                            yield (ReasoningDeltaEvent(text=text) if getattr(part, "thought", False)
+                                   else TextDeltaEvent(text=text))
+                        function_call = getattr(part, "function_call", None)
+                        if function_call is not None:
+                            call_id = function_call.id or local_ids.setdefault(len(parts) - 1, _local_call_id())
+                            call = complete_tool_call(call_id, function_call.name, function_call.args or {})
+                            if call is not None:
+                                yield ToolCallEvent(call=call)
+                    last.finish_reason = getattr(candidate, "finish_reason", None) or last.finish_reason
+                    for field in ("usage_metadata", "model_version", "response_id"):
+                        value = getattr(chunk, field, None)
+                        if value is not None:
+                            setattr(last, field, value)
+            finally:
+                await close_events(chunks)
+            raw = SimpleNamespace(
+                candidates=[SimpleNamespace(
+                    content=types.Content(role="model", parts=parts) if parts else None,
+                    finish_reason=last.finish_reason,
+                )],
+                usage_metadata=last.usage_metadata, model_version=last.model_version,
+                response_id=last.response_id,
+            )
+            response = completed_response(raw, request, local_call_ids=local_ids).model_copy(update={
                 "runtime_facts": completion_runtime_facts(
                     self, sdk_name="google-genai" if self.client_factory is _default_client else None),
             })
+            for closing in closing_events(response):
+                yield closing
         except Exception as error:
             if isinstance(error, GTAProviderError):
                 raise

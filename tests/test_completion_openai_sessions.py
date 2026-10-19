@@ -28,6 +28,7 @@ from gta.completion.errors import (
 )
 from gta.completion.providers import OpenAIAdapter
 from gta.completion.tools import render_emulated_request
+from tests.support.provider_streams import FakeStream, openai_events
 
 
 def request():
@@ -59,7 +60,8 @@ class Responses:
                 status="completed", content=[ResponseOutputText(type="output_text", text="Answer", annotations=[])])],
             usage=NS(input_tokens=70, output_tokens=4, input_tokens_details=NS(cached_tokens=12)))
         self.records[identity] = raw
-        return raw
+        assert params["stream"] is True
+        return FakeStream(openai_events(raw))
 
 
 def adapter(responses, *, fail_close=False):
@@ -189,9 +191,9 @@ async def test_stateless_wire_unchanged_and_unretained_response_never_issues_cur
     assert sdk.calls[0]["store"] is False and result.session is None
     original = sdk._create
     async def unretained(**params):
-        raw = await original(**params)
-        raw.store = False
-        return raw
+        stream = await original(**params)
+        sdk.records[f"response-{len(sdk.calls)}"].store = False
+        return stream
     sdk.create.side_effect = unretained
     result = await owner.complete(request(), Credentials(api_key="synthetic-only"))
     assert sdk.calls[1]["store"] is True and result.session is None

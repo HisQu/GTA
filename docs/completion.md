@@ -231,6 +231,41 @@ model-independent character heuristic marked as an estimate, unsuitable for a
 hard context-limit guarantee. `gta.capabilities` remains the single model
 catalogue; selected personal connections use its explicit credentials contract.
 
+## Streaming
+
+`CompletionService.stream(request, credentials, deadline_seconds=...)` returns an
+async iterator of typed events: `TextDeltaEvent`, `ReasoningDeltaEvent` (where the
+provider exposes reasoning text: OpenAI reasoning summaries, Anthropic thinking,
+Gemini thought parts, `reasoning_content` from vLLM-based servers), `ToolCallEvent`
+once a call's arguments are complete, then exactly one `UsageEvent` and one
+`ResponseEvent` with the full `CompletionResponse`. Concatenated text deltas equal
+the final content. Failures are raised from the iterator; a response cut off at
+the output limit raises `OutputLimitReachedError` after its deltas.
+
+```python
+async for event in service.stream(request, credentials):
+    if event.type == "text_delta":
+        show(event.text)
+    elif event.type == "response":
+        store(event.response)
+```
+
+`complete` is a thin wrapper that reads the stream to its response. Every API
+adapter streams natively (OpenAI Responses events, Anthropic `messages.stream`,
+Gemini `generate_content_stream`, Chat Completions with `include_usage`), and its
+own `complete` reads that stream, so each provider has one transport path. Adapters
+without `stream` (local CLIs, `MockAdapter`, caller wrappers that only implement
+`complete`) yield their whole response as events. Tool emulation streams no deltas;
+it yields the parsed response's events.
+
+The service runs each call in one producer task that owns the provider stream,
+the limiter slot, retries and deadlines; the caller reads relayed events. A call
+is retried only before its first event. Closing the iterator (`aclose`), leaving
+it early, cancelling the reading task or reaching the deadline closes the provider
+stream and its client. Read a stream to the end or close it; an abandoned stream
+holds its limiter slot until it is garbage-collected. The events are Pydantic
+models; `COMPLETION_EVENT` validates and dumps them as JSON.
+
 ## Prompt caching
 
 Every API adapter keeps the start of a conversation byte-identical from one

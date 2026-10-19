@@ -33,6 +33,7 @@ from gta.completion.providers import (
 )
 from gta.completion.providers._common import close_provider_client
 from gta.completion.service import Credentials
+from tests.support.provider_streams import FakeStream, anthropic_stream, chat_create
 
 
 def request() -> CompletionRequest:
@@ -61,7 +62,7 @@ class CompletionReviewTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("secret-key", str(caught.exception))
 
     async def test_successful_call_cleanup_failure_is_never_retried(self) -> None:
-        create = AsyncMock(return_value=NS(
+        create = chat_create(NS(
             choices=[NS(message=NS(content="done", tool_calls=None), finish_reason="stop")],
             usage=None, model="model", _request_id="request",
         ))
@@ -103,7 +104,7 @@ class CompletionReviewTests(unittest.IsolatedAsyncioTestCase):
                 CompletionLimiter(value)
 
     async def test_malformed_provider_response_is_not_retried(self) -> None:
-        create = AsyncMock(return_value=NS(choices=[]))
+        create = AsyncMock(return_value=FakeStream([NS(choices=[], usage=None, model=None)]))
         adapter = KISSKIAdapter(
             client_factory=lambda **_: NS(
                 chat=NS(completions=NS(create=create)),
@@ -169,7 +170,7 @@ class CompletionReviewTests(unittest.IsolatedAsyncioTestCase):
         )
         adapter = AnthropicAdapter(
             client_factory=lambda **_: NS(
-                messages=NS(create=AsyncMock(return_value=raw)),
+                messages=NS(stream=anthropic_stream(raw)),
                 close=AsyncMock(),
             )
         )
