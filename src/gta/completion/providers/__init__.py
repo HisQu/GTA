@@ -12,6 +12,7 @@ from ..service import (
     CompletionService,
     shared_limiter,
 )
+from . import anthropic_api, gemini_api, openai_compatible, openai_responses
 from .anthropic_api import AnthropicAdapter
 from .gemini_api import GeminiAdapter
 from .openai_compatible import KISSKIAdapter
@@ -22,6 +23,13 @@ API_ADAPTERS: dict[str, Callable[..., CompletionAdapter]] = {
     "google": GeminiAdapter,
     "kisski": KISSKIAdapter,
     "openai": OpenAIAdapter,
+}
+
+ADAPTER_VERSIONS: dict[str, str] = {
+    "anthropic": anthropic_api.ADAPTER_VERSION,
+    "google": gemini_api.ADAPTER_VERSION,
+    "kisski": openai_compatible.ADAPTER_VERSION,
+    "openai": openai_responses.ADAPTER_VERSION,
 }
 
 
@@ -59,6 +67,7 @@ def create_api_completion_service(
 
 
 __all__ = [
+    "ADAPTER_VERSIONS",
     "API_ADAPTERS",
     "AnthropicAdapter",
     "GeminiAdapter",

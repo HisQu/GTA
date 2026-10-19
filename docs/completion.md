@@ -35,6 +35,57 @@ The `gta.completion` API supplies a stateless, versioned boundary for DMW and
 its local runner. Applications must test their complete dependency graph before
 changing a GTA pin.
 
+## Capability discovery, probes and route status
+
+`gta.completion.discovery.CapabilityDiscovery(cache_folder)` learns what a route
+offers and keeps it in JSON files in the folder the caller passes in, one per route
+(`Route(id, provider, base_url)`). Each fact carries its source: `reported` by the
+model listing, `probed` by a test request, `observed` from a real request, or
+`unknown` (no value; GTA never guesses).
+
+| Provider | The listing reports |
+|---|---|
+| OpenAI, KISSKI | Model IDs only |
+| Anthropic | Display name, `max_input_tokens`, `max_tokens`, thinking support |
+| Gemini | Display name, `inputTokenLimit`, `outputTokenLimit`, thinking flag |
+
+`discover(route, credentials, key_fingerprint=...)` answers from the cache and
+lists again only when due. Facts are rediscovered only when:
+
+- the listing's digest differs (re-listed after `listing_recheck`, default one day);
+- the caller's key fingerprint changes (the caller passes a fingerprint, never a key);
+- GTA's version or the adapter's version (`ADAPTER_VERSIONS`) changes;
+- `invalidate(route, model)` reports that a request contradicted a cached fact; or
+- `max_age` passes (default 7 days).
+
+`probe(route, model, ...)` sends one request with a dummy tool, a 512-token output
+cap and a 30-second limit, and records `native_tool_calls` as `probed`: a tool call
+means yes; text, or a provider that rejects the tool parameter, means no. It runs
+once per (route, model, adapter version) unless invalidated. Output cut off before
+a call is inconclusive and not cached. `observe_context_window(route, model, n)`
+records a window a provider measured in an overflow error. `cached(route,
+key_fingerprint=...)` reads valid facts without any request.
+
+Route status: `RouteStatusBoard` keeps the latest state per route: `ok`,
+`invalid_key`, `insufficient_credits`, `rate_limited` (with the provider's wait)
+or `unavailable`. Discovery and probes update it, and so does
+`CompletionService(status=board)` for calls made with `route_id=...`. Failures of
+one request (invalid input, context, output limit, the caller's deadline) leave it
+unchanged. A caller can show it and fall back to another route.
+
+`InsufficientCreditsError` is never retried. GTA classifies these documented shapes:
+
+| Provider | Exhausted credits or quota | Passing rate limit |
+|---|---|---|
+| OpenAI | 429 with `insufficient_quota`, `credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded` or `organization_usage_limit_exceeded` ([error codes](https://developers.openai.com/api/docs/guides/error-codes)) | Other 429s, with `retry-after` |
+| Anthropic | 402 `billing_error`; 400 at a spend limit or low credit balance; a 429 without `retry-after` (tier spend cap) ([errors](https://platform.claude.com/docs/en/api/errors)) | 429 `rate_limit_error` with `retry-after` |
+| Gemini | 402 (Prepay credits depleted); 400 `FAILED_PRECONDITION` naming billing; 429 `RESOURCE_EXHAUSTED` whose `QuotaFailure` quota is per day ([troubleshooting](https://ai.google.dev/gemini-api/docs/troubleshooting)) | Other 429s, waiting `RetryInfo.retryDelay` |
+| KISSKI | 429 with `x-ratelimit-remaining-day` or `-month` at 0, waiting `ratelimit-reset` ([SAIA](https://docs.hpc.gwdg.de/services/ai-services/saia/index.html)) | Other 429s, waiting `ratelimit-reset` |
+
+Only codes, types, statuses and headers are read, plus message text where a
+provider documents no code (Anthropic spend limits, Gemini billing); no provider
+text reaches GTA's errors.
+
 ## Ownership
 
 - GTA owns provider calls, wire translation, typed failures, bounded transport
