@@ -38,6 +38,8 @@ from ._common import (
     translate_error,
 )
 
+# Changes when this adapter's wire translation changes; capability probes are keyed on it.
+ADAPTER_VERSION = "anthropic-messages/2"
 DEFAULT_MAX_TOKENS = 4096
 AUTOMATIC_CACHING = {"type": "ephemeral"}
 # Stop reasons that mean the output ran out of room; such a response is billed.

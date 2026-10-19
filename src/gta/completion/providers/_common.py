@@ -33,6 +33,7 @@ from ..models import (
     Usage,
 )
 from ..service import Credentials
+from ._quota import credit_exhaustion, provider_retry_after
 
 
 async def close_provider_client(client: Any, *, google: bool = False) -> None:
@@ -218,11 +219,16 @@ def translate_error(
     except (ValueError, TypeError):
         status = None
     name = type(error).__name__.lower()
+    exhausted = credit_exhaustion(provider, error, status)
+    if exhausted is not None:
+        return exhausted
     if status in (401, 403) or "authentication" in name or "permission" in name:
         return AuthenticationError("Provider authentication failed")
     if status == 429 or "ratelimit" in name or "resourceexhausted" in name:
+        wait = retry_after(error)
         return RateLimitedError(
-            "Provider rate limit reached", retry_after=retry_after(error)
+            "Provider rate limit reached",
+            retry_after=wait if wait is not None else provider_retry_after(provider, error),
         )
     if status == 408 or "timeout" in name:
         return ProviderRequestTimeoutError(

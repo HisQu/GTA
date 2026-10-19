@@ -40,6 +40,8 @@ from ._common import (
     translate_error,
 )
 
+# Changes when this adapter's wire translation changes; capability probes are keyed on it.
+ADAPTER_VERSION = "gemini-generate-content/2"
 LENGTH_LIMIT_REASON = "MAX_TOKENS"
 # Calls Gemini returned without an ID get a local one, never sent back to Gemini.
 LOCAL_CALL_PREFIX = "gemini-local-"
