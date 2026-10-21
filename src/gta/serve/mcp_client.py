@@ -91,7 +91,8 @@ class McpClient:
             error = message.get("error")
             code = error.get("code") if isinstance(error, dict) else None
             raise McpUnavailableError(f"The MCP server refused {method} (code {code})")
-        return message["result"]
+        result: dict[str, Any] = message["result"]
+        return result
 
     async def _exchange(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """The server's answer to one request; raises only when there is none."""
