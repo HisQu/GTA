@@ -44,7 +44,7 @@ restricted local Claude, Codex and Gemini") at `c7667e1`.
 ## Feature branches merged into `dev`
 
 Each is a pull request, merged here once its tests passed. #26 to #29 are stacked;
-#30 targets `dev` directly.
+#30 targets `dev` directly; `feat/tool-loop` was merged without a pull request.
 
 | PR | Branch | What it adds |
 |---|---|---|
@@ -53,6 +53,7 @@ Each is a pull request, merged here once its tests passed. #26 to #29 are stacke
 | #28 | `feat/capability-discovery` | Capability discovery with a persistent cache, the tool-use probe, credit and quota errors, route status. |
 | #29 | `feat/stdio-service` | `gta serve --stdio` (JSON-RPC 2.0) and `gta schema export`. |
 | #30 | `feat/tool-strict-mode` | Optional `ToolDefinition.strict`: OpenAI Responses sends `false` unless a caller sets it, KISSKI sends it only when set, Anthropic and Gemini ignore it. Stdio contract 1.1.0. |
+| — | `feat/tool-loop` | `completion.tool_loop`: a model with an MCP server's tools (Streamable HTTP, bearer token) until it answers, the round limit or the output limit; `completion.tool_result` notifications; a refused tool call returns to the model as a tool error; `ErrorData.loop_usage`. Stdio contract 1.2.0. DMW's connector and server both call it. Merged directly (Johannes, 2026-10-21: "The dev branch of GTA is all yours"). |
 
 ## Open points
 
