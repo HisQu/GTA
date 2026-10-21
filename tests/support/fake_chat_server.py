@@ -3,7 +3,7 @@
 Model names choose the behaviour: ``fast`` streams "Hello"; ``slow`` streams one
 chunk and then holds the stream open until the client disconnects; ``broke``
 answers 429 with KISSKI's monthly quota exhausted; ``tooly`` calls whatever tool
-it is offered. ``GET /v1/models`` lists these models. ``tools_sent`` records the
+it is offered, and answers "Done: <result>" once the last message is a tool result. ``GET /v1/models`` lists these models. ``tools_sent`` records the
 ``tools`` of every completion request, or ``None`` when it had none.
 """
 
@@ -73,7 +73,11 @@ class FakeChatServer:
                 self.send_header("content-type", "text/event-stream")
                 self.end_headers()
                 try:
-                    if model == "tooly" and request.get("tools"):
+                    last = request["messages"][-1]
+                    if model == "tooly" and last.get("role") == "tool":
+                        self._event(_chunk(model, {"role": "assistant", "content": f"Done: {last['content']}"}))
+                        self._event(_chunk(model, {}, "stop"))
+                    elif model == "tooly" and request.get("tools"):
                         name = request["tools"][0]["function"]["name"]
                         self._event(_chunk(model, {"role": "assistant", "tool_calls": [{
                             "index": 0, "id": "call_1", "type": "function",

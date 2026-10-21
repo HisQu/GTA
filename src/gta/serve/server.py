@@ -30,6 +30,7 @@ from gta.completion.errors import (
 from gta.completion.events import ResponseEvent, close_events
 from gta.completion.models import ContractModel
 from gta.completion.runtime import _gta_identity
+from gta.completion.service import Credentials
 
 from . import contract
 from .contract import (
@@ -50,8 +51,13 @@ from .contract import (
     RoutesStatusParams,
     RoutesStatusResult,
     RouteStatusEntry,
+    ToolLoopParams,
+    ToolLoopResult,
+    ToolResultParams,
 )
+from .mcp_client import McpClient
 from .routes import AdapterFactory, RouteRegistry
+from .tool_loop import ToolLoopFailedError, run_tool_loop
 
 MAX_LINE_BYTES = 64 * 1024 * 1024
 RequestId = str | int
@@ -66,6 +72,8 @@ class RpcError(Exception):
 
 def error_data(error: GTAProviderError) -> ErrorData:
     """Only GTA's own sanitized facts; provider text never gets here."""
+    if isinstance(error, ToolLoopFailedError):
+        return error_data(error.cause).model_copy(update={"loop_usage": error.usage})
     data: dict[str, Any] = {"gta_code": error.code}
     if isinstance(error, (RateLimitedError, InsufficientCreditsError)):
         data["retry_after_seconds"] = error.retry_after
@@ -257,6 +265,9 @@ class StdioServer:
         if method == "completion.stream":
             assert isinstance(params, CompletionStreamParams)
             return await self._stream(params, request_id)
+        if method == "completion.tool_loop":
+            assert isinstance(params, ToolLoopParams)
+            return await self._tool_loop(params, request_id)
         if method == "completion.cancel":
             assert isinstance(params, CompletionCancelParams)
             return self._cancel(params)
@@ -317,6 +328,52 @@ class StdioServer:
         finally:
             self._streams.pop(request_id, None)
             await close_events(events)
+
+    async def _tool_loop(self, params: ToolLoopParams, request_id: RequestId | None) -> ToolLoopResult:
+        if request_id is None:
+            raise RpcError(contract.INVALID_REQUEST, "completion.tool_loop needs a request id")
+        if request_id in self._streams:
+            raise RpcError(contract.INVALID_REQUEST, "Request id already streaming")
+        task = asyncio.current_task()
+        assert task is not None
+        self._streams[request_id] = task
+        try:
+            credentials = self.routes.credentials(params.route_id, params.credentials)
+            native = await self._native_tools(params, credentials) if params.allowed_tools else True
+            service = self.routes.service(params.route_id, native_tools=native)
+            async with McpClient(params.mcp.url, params.mcp.token) as tools:
+                return await run_tool_loop(
+                    params.request, tools, allowed_tools=params.allowed_tools,
+                    maximum_tool_rounds=params.maximum_tool_rounds,
+                    tool_mode="native" if native else "emulated",
+                    open_stream=lambda request: service.stream(
+                        request, credentials, deadline_seconds=params.deadline_seconds, route_id=params.route_id),
+                    on_event=lambda event: self._notify(
+                        "completion.event", CompletionEventParams(request_id=request_id, event=event)),
+                    on_tool_result=lambda call_id, name, is_error: self._notify(
+                        "completion.tool_result",
+                        ToolResultParams(request_id=request_id, tool_call_id=call_id, name=name, is_error=is_error)),
+                )
+        except GTAProviderError as error:
+            # Failures before the first model call carry an empty usage list too.
+            if isinstance(error, ToolLoopFailedError):
+                raise
+            raise ToolLoopFailedError(error, ()) from None
+        finally:
+            self._streams.pop(request_id, None)
+
+    async def _native_tools(self, params: ToolLoopParams, credentials: Credentials) -> bool:
+        """Native tool calls where the route or a probe saw them; the probe runs once per
+        model and key, and its answer is cached."""
+        model = params.request.model
+        if self.routes.native_tools(params.route_id, model):
+            return True
+        discovery = self.routes.discovery
+        if discovery is None or self.routes.config(params.route_id).key_fingerprint is None:
+            return False
+        facts = await discovery.probe(self.routes.route(params.route_id), model, credentials,
+                                      key_fingerprint=self.routes.key_fingerprint(params.route_id), force=False)
+        return facts.native_tool_calls.value is True
 
     def _cancel(self, params: CompletionCancelParams) -> CompletionCancelResult:
         task = self._streams.get(params.request_id)

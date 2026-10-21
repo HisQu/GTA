@@ -18,11 +18,12 @@ from gta.completion.models import (
     CompletionRequest,
     CompletionResponse,
     ContractModel,
+    Message,
     OutputBudget,
     Usage,
 )
 
-CONTRACT_VERSION = "1.1.0"
+CONTRACT_VERSION = "1.2.0"
 JSONRPC_VERSION = "2.0"
 
 
@@ -122,6 +123,48 @@ class CompletionStreamResult(ContractModel):
     response: CompletionResponse
 
 
+class McpServer(ContractModel):
+    """Where ``completion.tool_loop`` finds its tools: an MCP server over Streamable HTTP."""
+
+    url: str = Field(pattern=r"^https?://\S+$")
+    # The caller's bearer token for this MCP server; held in memory only, never logged.
+    token: str = Field(min_length=1, repr=False)
+
+
+class ToolLoopParams(ContractModel):
+    route_id: str
+    # The messages so far; ``tools`` and ``tool_mode`` are set by the loop.
+    request: CompletionRequest
+    mcp: McpServer
+    # The MCP tools the model may use; others the server lists are not offered.
+    allowed_tools: tuple[str, ...] = ()
+    # Rounds of tool calls before the loop stops; the model is called at most one more time.
+    maximum_tool_rounds: int = Field(ge=1, le=200)
+    # Each model call's deadline, as for ``completion.stream``.
+    deadline_seconds: float | None = Field(default=None, gt=0)
+    credentials: CallCredentials | None = None
+
+
+ToolLoopStopReason = Literal["end_turn", "max_tokens", "max_tool_rounds"]
+
+
+class ToolLoopResult(ContractModel):
+    # The new messages, in order: assistant messages and one tool message per call.
+    messages: tuple[Message, ...]
+    stop_reason: ToolLoopStopReason
+    # The provider's usage of every model call, in order.
+    usage: tuple[Usage, ...]
+
+
+class ToolResultParams(ContractModel):
+    """The ``completion.tool_result`` notification: a tool call of the loop finished."""
+
+    request_id: str | int
+    tool_call_id: str
+    name: str
+    is_error: bool
+
+
 class CompletionCancelParams(ContractModel):
     request_id: str | int
 
@@ -145,6 +188,8 @@ class ErrorData(ContractModel):
     partial: CompletionResponse | None = None
     usage: Usage | None = None
     output_budget: OutputBudget | None = None
+    # ``completion.tool_loop``: the usage of the model calls that ran before the failure.
+    loop_usage: tuple[Usage, ...] | None = None
     detail: JsonValue = None
 
 
@@ -171,10 +216,14 @@ METHODS: dict[str, tuple[type[ContractModel], type[ContractModel] | None]] = {
     "capabilities.discover": (DiscoverParams, RouteCapabilities),
     "capabilities.probe": (ProbeParams, ModelFacts),
     "completion.stream": (CompletionStreamParams, CompletionStreamResult),
+    "completion.tool_loop": (ToolLoopParams, ToolLoopResult),
     "completion.cancel": (CompletionCancelParams, CompletionCancelResult),
     "shutdown": (EmptyParams, None),
 }
-NOTIFICATIONS: dict[str, type[ContractModel]] = {"completion.event": CompletionEventParams}
+NOTIFICATIONS: dict[str, type[ContractModel]] = {
+    "completion.event": CompletionEventParams,
+    "completion.tool_result": ToolResultParams,
+}
 
 # JSON-RPC 2.0 error codes: the reserved range, plus GTA's own server errors.
 PARSE_ERROR = -32700
