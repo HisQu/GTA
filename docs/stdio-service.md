@@ -15,7 +15,7 @@ server prints nothing but protocol lines on stdout, logs nothing, and exits with
 code 0 after `shutdown` or when stdin closes. It never reads `.env` files or
 environment keys.
 
-## Methods (contract 1.1.0)
+## Methods (contract 1.2.0)
 
 | Method | Params → result |
 |---|---|
@@ -24,7 +24,8 @@ environment keys.
 | `capabilities.discover` | `route_id`, `force?`, `credentials?` → `RouteCapabilities` |
 | `capabilities.probe` | `route_id`, `model`, `force?`, `credentials?` → `ModelFacts` |
 | `completion.stream` | `route_id`, `request` (`CompletionRequest`), `deadline_seconds?`, `credentials?` → `{response}`. Before the result, the server sends one `completion.event` notification per event (`{request_id, event}`): text and reasoning deltas, tool calls, usage. |
-| `completion.cancel` | `request_id` → `{cancelled}`. The cancelled `completion.stream` request answers with error -32800, and its provider stream is closed. |
+| `completion.tool_loop` | `route_id`, `request` (the messages so far), `mcp` (`{url, token}` of an MCP server over Streamable HTTP), `allowed_tools`, `maximum_tool_rounds`, `deadline_seconds?`, `credentials?` → `{messages, stop_reason, usage[]}`. Lists the allowed MCP tools (sorted by name), calls the model, runs every tool call against the MCP server and calls the model again, until it answers without tool calls (`end_turn`), its output is cut off (`max_tokens`) or the round limit is reached (`max_tool_rounds`; every requested call still gets an answer). Native tool calls where the route or a cached probe saw them, emulated otherwise; the probe runs once per model and key. Sends `completion.event` notifications for the model's events and `completion.tool_result` (`{request_id, tool_call_id, name, is_error}`) after each tool call. `messages` are the new assistant and tool messages; the caller keeps the history. A failure's `error.data.loop_usage` holds the usage of the model calls that ran. |
+| `completion.cancel` | `request_id` → `{cancelled}`. The cancelled `completion.stream` or `completion.tool_loop` request answers with error -32800, and its provider stream is closed. |
 | `shutdown` | `{}` → `null`, then the process exits. |
 
 A route is `{id, provider, base_url?, credentials?, key_fingerprint?, native_tools?}`.
@@ -44,7 +45,7 @@ JSON-RPC codes: -32700 parse error, -32600 invalid request, -32601 method not fo
 -32602 invalid params, -32603 internal error, -32001 provider error, -32002 not
 initialized, -32800 request cancelled. `error.data` follows `ErrorData`: a stable
 `gta_code` (for example `rate_limited`, `insufficient_credits`, `output_limit`,
-`context_too_long`, `authentication`) and only non-secret facts: the wait, the
+`context_too_long`, `authentication`, `mcp_unavailable`) and only non-secret facts: the wait, the
 measured window and prompt size, or the partial response, usage and output budget
 of a response cut off at its limit. Validation errors never echo the input.
 
@@ -73,5 +74,6 @@ whose major version differs.
 
 | Version | Change |
 |---|---|
+| 1.2.0 | `completion.tool_loop`, the `completion.tool_result` notification and `ErrorData.loop_usage`. |
 | 1.1.0 | Optional `strict` on `ToolDefinition` (see [completion](completion.md)). |
 | 1.0.0 | First contract. |

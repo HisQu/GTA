@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import queue
@@ -14,8 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from tests.support.fake_chat_server import FakeChatServer
+from tests.support.fake_mcp_server import FakeMcpServer
 
 SECRET = "fixture-secret-key"
+MCP_TOKEN = "fixture-mcp-token"
 PROVIDER_ENVIRONMENT = ("OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "KISSKI_API_KEY",
                         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
@@ -104,7 +107,7 @@ class StdioServiceTests(unittest.TestCase):
 
         result = self.initialize()["result"]
         # A 1.0 caller is still served: 1.1 only added optional fields.
-        self.assertEqual((result["contract_version"], result["routes"]), ("1.1.0", ["kisski-local"]))
+        self.assertEqual((result["contract_version"], result["routes"]), ("1.2.0", ["kisski-local"]))
         self.assertEqual([item["namespace"] for item in result["reserved"]], ["session", "batch"])
 
         stream = {"route_id": "kisski-local", "request": {
@@ -163,7 +166,7 @@ class StdioServiceTests(unittest.TestCase):
         self.assertNotIn(SECRET.encode(), cached)
 
     def test_tool_strict_reaches_the_function_object_only_when_set(self) -> None:
-        self.assertEqual(self.initialize("1.1.0", native_tools=True)["result"]["contract_version"], "1.1.0")
+        self.assertEqual(self.initialize("1.1.0", native_tools=True)["result"]["contract_version"], "1.2.0")
         schema = {"type": "object", "properties": {"value": {"type": "string"}}}
         tools = [{"name": "echo", "description": "Echo", "parameters": schema, "strict": False},
                  {"name": "note", "description": "Note", "parameters": schema}]
@@ -175,6 +178,45 @@ class StdioServiceTests(unittest.TestCase):
         sent = [tool["function"] for tool in self.provider.tools_sent[-1]]
         self.assertEqual([function.get("strict", "omitted") for function in sent], [False, "omitted"])
 
+    def test_tool_loop_runs_mcp_tools_until_the_model_answers(self) -> None:
+        self.initialize("1.2.0")
+        with FakeMcpServer() as mcp:
+            self.server.request(2, "completion.tool_loop", {
+                "route_id": "kisski-local",
+                "request": {"provider": "kisski", "model": "tooly",
+                            "messages": [{"role": "user", "content": "Echo ok"}]},
+                "mcp": {"url": mcp.url, "token": MCP_TOKEN},
+                "allowed_tools": ["echo"], "maximum_tool_rounds": 3})
+            reply, notes = self.server.reply(2)
+        result = reply["result"]
+        self.assertEqual(result["stop_reason"], "end_turn")
+        self.assertEqual([message["role"] for message in result["messages"]], ["assistant", "tool", "assistant"])
+        self.assertEqual(result["messages"][0]["tool_calls"][0]["name"], "echo")
+        self.assertEqual(result["messages"][1]["content"], "echoed ok")
+        self.assertEqual(result["messages"][2]["content"], "Done: echoed ok")
+        self.assertEqual(len(result["usage"]), 2)
+        # Only the allowed tool is offered, natively: the probe before the loop saw a native call.
+        offered = [[tool["function"]["name"] for tool in tools or []] for tools in self.provider.tools_sent]
+        self.assertEqual(offered[-2:], [["echo"], ["echo"]])
+        results = [note["params"] for note in notes if note.get("method") == "completion.tool_result"]
+        self.assertEqual(results, [{"request_id": 2, "tool_call_id": "call_1", "name": "echo", "is_error": False}])
+        self.assertEqual(mcp.methods, ["initialize", "notifications/initialized", "tools/list", "tools/call"])
+        self.assertEqual(set(mcp.authorizations), {f"Bearer {MCP_TOKEN}"})
+        self.assertNotIn(SECRET.encode(), b"".join(self.server.raw))
+        self.assertNotIn(MCP_TOKEN.encode(), b"".join(self.server.raw))
+
+    def test_tool_loop_reports_an_unreachable_mcp_server(self) -> None:
+        self.initialize("1.2.0")
+        self.server.request(2, "completion.tool_loop", {
+            "route_id": "kisski-local",
+            "request": {"provider": "kisski", "model": "fast", "messages": [{"role": "user", "content": "Hi"}]},
+            "mcp": {"url": "http://127.0.0.1:9/mcp", "token": MCP_TOKEN},
+            "allowed_tools": ["echo"], "maximum_tool_rounds": 1})
+        reply, _ = self.server.reply(2)
+        self.assertEqual(reply["error"]["code"], -32001)
+        self.assertEqual(reply["error"]["data"]["gta_code"], "mcp_unavailable")
+        self.assertEqual(reply["error"]["data"]["loop_usage"], [])
+
     def test_shutdown_replies_and_exits(self) -> None:
         self.initialize()
         self.server.request(2, "shutdown")
@@ -183,16 +225,31 @@ class StdioServiceTests(unittest.TestCase):
         self.assertEqual(self.server.process.wait(timeout=20), 0)
 
 
+class McpClientTests(unittest.TestCase):
+    def test_arguments_the_server_refuses_come_back_as_a_tool_error(self) -> None:
+        from gta.serve.mcp_client import McpClient
+
+        async def call() -> tuple[str, bool]:
+            async with McpClient(mcp.url, MCP_TOKEN) as tools:
+                return await tools.call_tool("echo", {})
+
+        with FakeMcpServer() as mcp:
+            text, is_error = asyncio.run(call())
+        self.assertTrue(is_error)
+        self.assertIn("Arguments do not match the tool.", text)
+        self.assertIn("Field required", text)
+
+
 class SchemaExportTests(unittest.TestCase):
     def test_export_writes_a_versioned_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix="gta-schema-") as folder:
             subprocess.run([sys.executable, "-m", "gta", "schema", "export", folder], check=True,
                            capture_output=True)
             index = json.loads((Path(folder) / "contract.json").read_text(encoding="utf-8"))
-            self.assertEqual(index["contract_version"], "1.1.0")
+            self.assertEqual(index["contract_version"], "1.2.0")
             self.assertEqual(sorted(index["methods"]), sorted([
                 "initialize", "routes.status", "capabilities.discover", "capabilities.probe",
-                "completion.stream", "completion.cancel", "shutdown"]))
+                "completion.stream", "completion.tool_loop", "completion.cancel", "shutdown"]))
             self.assertEqual([item["namespace"] for item in index["reserved"]], ["session", "batch"])
             referenced = {name for method in index["methods"].values() for name in method.values() if name}
             referenced |= set(index["notifications"].values()) | {index["events"], index["error_data"]}
