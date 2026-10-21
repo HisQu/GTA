@@ -67,8 +67,17 @@ class McpClient:
         return tuple(sorted(offered, key=lambda tool: tool.name))
 
     async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> tuple[str, bool]:
-        """The tool's text content and whether it reported an error."""
-        result = await self._request("tools/call", {"name": name, "arguments": arguments})
+        """The tool's text content and whether it reported an error. A JSON-RPC error (an
+        unknown tool, arguments that do not match) is a tool error too, so the model can
+        correct its call in the same turn."""
+        message = await self._exchange("tools/call", {"name": name, "arguments": arguments})
+        error = message.get("error")
+        if isinstance(error, dict):
+            detail = json.dumps(error.get("data"), ensure_ascii=False) if "data" in error else ""
+            return f"{error.get('message', 'The call was refused.')} {detail}".strip(), True
+        result = message.get("result")
+        if not isinstance(result, dict):
+            raise McpUnavailableError("The MCP server answered tools/call without a result")
         content = result.get("content")
         parts = [item.get("text", "") for item in content if isinstance(item, dict) and item.get("type") == "text"] \
             if isinstance(content, list) else []
@@ -77,14 +86,22 @@ class McpClient:
         return "\n".join(parts), result.get("isError") is True
 
     async def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        message = await self._exchange(method, params)
+        if "error" in message or not isinstance(message.get("result"), dict):
+            error = message.get("error")
+            code = error.get("code") if isinstance(error, dict) else None
+            raise McpUnavailableError(f"The MCP server refused {method} (code {code})")
+        return message["result"]
+
+    async def _exchange(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """The server's answer to one request; raises only when there is none."""
         self._next_id += 1
         request_id = self._next_id
         message = await self._post({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
                                    request_id)
-        if message is None or "error" in message or not isinstance(message.get("result"), dict):
-            code = message.get("error", {}).get("code") if isinstance(message, dict) else None
-            raise McpUnavailableError(f"The MCP server refused {method} (code {code})")
-        return message["result"]
+        if message is None:
+            raise McpUnavailableError(f"The MCP server sent no answer to {method}")
+        return message
 
     async def _post(self, message: dict[str, Any], request_id: int | None = None) -> dict[str, Any] | None:
         try:

@@ -1,6 +1,7 @@
 """A loopback MCP server over Streamable HTTP, for ``completion.tool_loop`` tests.
 
-It offers ``echo`` and ``hidden``; ``echo`` answers "echoed <value>". It records the
+It offers ``echo`` and ``hidden``; ``echo`` answers "echoed <value>", and without a
+``value`` a JSON-RPC invalid-params error, as DMW's endpoint does. It records the
 ``authorization`` header and the method of every request.
 """
 
@@ -42,10 +43,18 @@ class FakeMcpServer:
                               "serverInfo": {"name": "fake", "version": "1"}}
                 elif message["method"] == "tools/list":
                     result = {"tools": TOOLS}
+                elif message["method"] == "tools/call" and "value" not in message["params"]["arguments"]:
+                    self._reply({"jsonrpc": "2.0", "id": message["id"], "error": {
+                        "code": -32602, "message": "Arguments do not match the tool.",
+                        "data": [{"location": "value", "problem": "Field required"}]}})
+                    return
                 elif message["method"] == "tools/call":
-                    value = message["params"]["arguments"].get("value", "")
+                    value = message["params"]["arguments"]["value"]
                     result = {"content": [{"type": "text", "text": f"echoed {value}"}], "isError": False}
-                data = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+                self._reply({"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+            def _reply(self, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
                 self.send_response(200)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(data)))

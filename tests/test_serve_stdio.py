@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import queue
@@ -222,6 +223,21 @@ class StdioServiceTests(unittest.TestCase):
         reply, _ = self.server.reply(2)
         self.assertEqual(reply, {"jsonrpc": "2.0", "id": 2, "result": None})
         self.assertEqual(self.server.process.wait(timeout=20), 0)
+
+
+class McpClientTests(unittest.TestCase):
+    def test_arguments_the_server_refuses_come_back_as_a_tool_error(self) -> None:
+        from gta.serve.mcp_client import McpClient
+
+        async def call() -> tuple[str, bool]:
+            async with McpClient(mcp.url, MCP_TOKEN) as tools:
+                return await tools.call_tool("echo", {})
+
+        with FakeMcpServer() as mcp:
+            text, is_error = asyncio.run(call())
+        self.assertTrue(is_error)
+        self.assertIn("Arguments do not match the tool.", text)
+        self.assertIn("Field required", text)
 
 
 class SchemaExportTests(unittest.TestCase):
