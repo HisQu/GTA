@@ -61,6 +61,11 @@ Für KISSKI:
 pip install -e ".[kisski]"
 ```
 
+Für CODEX-HARNESS:
+```bash
+npm i
+```
+
 ### 4. Konfiguration (.env)
 Erstellen Sie eine `.env` Datei im **Stammverzeichnis** (`GTA/.env`).
 
