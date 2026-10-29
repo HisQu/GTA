@@ -14,13 +14,14 @@ from gta.model_definitions import (
     _GEMINI_MODELS_FULL,
     _KISSKI_MODELS_FULL,
     _OPENAI_MODELS_FULL,
+    _CODEX_MODELS_FULL,
     get_kisski_api_key,
     get_kisski_base_url,
     resolve_model_api,
 )
 
 CapabilitySource = Literal["live", "static", "unknown"]
-ProviderType = Literal["openai", "google", "kisski"]
+ProviderType = Literal["openai", "google", "kisski", "codex-cli"]
 
 
 @dataclass(slots=True)
@@ -86,6 +87,7 @@ _STATIC_CAPABILITIES: dict[str, tuple[Optional[int], Optional[int], Optional[boo
     "qwen3.5-397b-a17b": _KISSKI_256K_82K_OUT,
     "qwen3.6-27b": _KISSKI_256K,
     "qwen3.6-35b-a3b": _KISSKI_256K,
+    "codex": (None, None, False),
 }
 
 
@@ -198,7 +200,16 @@ async def list_registered_model_capabilities(
     *,
     prefer_live: bool = True,
 ) -> list[ModelCapabilities]:
-    all_models = list(dict.fromkeys([*_OPENAI_MODELS_FULL.values(), *_GEMINI_MODELS_FULL.values(), *_KISSKI_MODELS_FULL.values()]))
+    all_models = list(
+    dict.fromkeys(
+        [
+            *_OPENAI_MODELS_FULL.values(),
+            *_GEMINI_MODELS_FULL.values(),
+            *_KISSKI_MODELS_FULL.values(),
+            *_CODEX_MODELS_FULL.values(),
+        ]
+    )
+)
     return await asyncio.gather(
         *(get_model_capabilities(model_name, prefer_live=prefer_live) for model_name in all_models)
     )
@@ -212,9 +223,9 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
     if provider:
         providers = [provider]
     else:
-        providers = ["openai", "google", "kisski"]
+        providers = ["openai", "google", "kisski", "codex-cli"]
 
-    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": []}
+    result: dict[ProviderType, list[str]] = {"openai": [], "google": [], "kisski": [], "codex-cli": []}
 
     if "openai" in providers:
         openai_key = os.getenv(OPENAI_API_KEY_ENV)
@@ -256,5 +267,11 @@ async def list_available_models(provider: Optional[ProviderType] = None) -> dict
                 result["kisski"] = sorted({m.id for m in models.data})
             finally:
                 await client.close()
+    if "codex-cli" in providers:
+        codex_cmd = os.getenv("GTA_CODEX_COMMAND")
+        if codex_cmd:
+            result["codex-cli"] = sorted(
+                set(_CODEX_MODELS_FULL.values())
+            )
 
     return result

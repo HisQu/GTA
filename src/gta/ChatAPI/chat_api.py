@@ -17,6 +17,7 @@ from gta.model_definitions import (
 )
 from gta.ChatAPI.openai_chat_impl import OpenAIChatImplementation
 from gta.ChatAPI.gemini_chat_impl import GeminiChatImplementation
+from gta.ChatAPI.codex_chat_impl import CodexChatImplementation
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -66,7 +67,7 @@ class ChatAPIClient:
             key = os.getenv(OPENAI_API_KEY_ENV)
             if not key:
                 raise EnvironmentError(f"{OPENAI_API_KEY_ENV} not set")
-            self.impl: OpenAIChatImplementation | GeminiChatImplementation = OpenAIChatImplementation(
+            self.impl: OpenAIChatImplementation | GeminiChatImplementation | CodexChatImplementation = OpenAIChatImplementation(
                 api_key=key,
                 model_name=self.model_name,
                 prompt=prompt,
@@ -102,6 +103,14 @@ class ChatAPIClient:
                 auto_close=False,
                 completion_params=get_kisski_chat_completion_params(self.model_name),
                 provider_name="KISSKI",
+            )
+        elif self.api_type == "codex-cli":
+
+            self.impl = CodexChatImplementation(
+                model_name=self.model_name,
+                prompt=prompt,
+                max_retries=max_retries,
+                retry_max_wait=retry_max_wait,
             )
         else:
             raise ValueError(f"Unsupported API type '{self.api_type}' for model '{self.model_name}'.")
@@ -192,7 +201,7 @@ class ChatAPIClient:
 # Demo
 # ---------------------------------------------------------------------------
 async def _demo() -> None:
-    async with ChatAPIClient("gpt-4o", prompt="You are concise.") as client:
+    async with ChatAPIClient("codex-harness", prompt="You are concise.") as client:
         print(await client.send_message("Who invented Python?"))
         client.pretty_print_conversation()
         client.save_conversation_to_file()

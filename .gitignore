@@ -12,3 +12,6 @@ conversations/
 logs/
 .venv
 *.egg-info/
+uv.lock
+
+node_modules/

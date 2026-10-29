@@ -38,6 +38,8 @@ python -m venv .venv
 source .venv/bin/activate  # Linux/Mac
 # oder
 .venv\Scripts\activate     # Windows
+
+
 ```
 
 ### 3. Installation (Editable Mode)
@@ -57,6 +59,11 @@ Für KISSKI:
 
 ```bash
 pip install -e ".[kisski]"
+```
+
+Für CODEX-HARNESS:
+```bash
+npm i
 ```
 
 ### 4. Konfiguration (.env)
